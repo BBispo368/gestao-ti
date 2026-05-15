@@ -4,11 +4,13 @@ import requests
 import socket
 import json
 import ctypes
+import subprocess
+import re
+import time
 from datetime import datetime, timezone
 from getmac import get_mac_address
 import os
 import sys
-import subprocess
 import threading
 
 # ============================================================
@@ -28,36 +30,188 @@ BASE_URL = "https://firestore.googleapis.com/v1/projects/gestao-ti-bd/databases/
 # Sessão persistente para economia de recursos
 http = requests.Session()
 
+# ============================================================
+# FUNÇÕES UTILITÁRIAS — MAC ROBUSTO E VERIFICAÇÃO DE REDE
+# ============================================================
+
+def _is_valid_mac(mac):
+    """Verifica se o MAC não é nulo, zerado ou inválido."""
+    if not mac:
+        return False
+    mac_clean = mac.upper().replace("-", ":").strip()
+    return bool(re.match(r'^([0-9A-F]{2}:){5}[0-9A-F]{2}$', mac_clean)) \
+           and mac_clean not in ("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF")
+
+def _normalize_mac(mac):
+    """Normaliza separadores para dois-pontos e uppercase."""
+    return mac.upper().replace("-", ":")
+
+def _get_mac_via_getmac():
+    try:
+        mac = get_mac_address()
+        if mac and _is_valid_mac(mac):
+            return _normalize_mac(mac)
+    except:
+        pass
+    return None
+
+def _get_mac_via_wmi():
+    """Obtém MAC via WMI — funciona offline (inclui Windows 7)."""
+    try:
+        import wmi
+        c = wmi.WMI()
+        for nic in c.Win32_NetworkAdapterConfiguration(IPEnabled=True):
+            if nic.MACAddress and _is_valid_mac(nic.MACAddress):
+                return _normalize_mac(nic.MACAddress)
+        for nic in c.Win32_NetworkAdapterConfiguration():
+            if nic.MACAddress and _is_valid_mac(nic.MACAddress):
+                return _normalize_mac(nic.MACAddress)
+    except:
+        pass
+    return None
+
+def _get_mac_via_getmac_cmd():
+    """Obtém MAC via comando 'getmac /fo csv /nh'."""
+    try:
+        result = subprocess.check_output(
+            ["getmac", "/fo", "csv", "/nh"],
+            stderr=subprocess.DEVNULL, timeout=5
+        ).decode(errors="ignore")
+        for line in result.strip().splitlines():
+            parts = line.replace('"', '').split(",")
+            if len(parts) >= 1:
+                mac_candidate = _normalize_mac(parts[0].strip())
+                if _is_valid_mac(mac_candidate):
+                    return mac_candidate
+    except:
+        pass
+    return None
+
+def _get_mac_via_ipconfig():
+    """Obtém MAC via ipconfig /all — último recurso."""
+    try:
+        result = subprocess.check_output(
+            ["ipconfig", "/all"],
+            stderr=subprocess.DEVNULL, timeout=5
+        ).decode(errors="ignore", encoding="cp850")
+        matches = re.findall(
+            r'[0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}',
+            result
+        )
+        for mac_candidate in matches:
+            mac_candidate = _normalize_mac(mac_candidate)
+            if _is_valid_mac(mac_candidate):
+                return mac_candidate
+    except:
+        pass
+    return None
+
+def get_mac_robusto():
+    """
+    Obtém o MAC real usando múltiplos métodos.
+    Funciona mesmo sem internet ativa (offline).
+    Ordem: getmac lib → WMI → getmac cmd → ipconfig
+    """
+    for metodo in (_get_mac_via_getmac, _get_mac_via_wmi,
+                   _get_mac_via_getmac_cmd, _get_mac_via_ipconfig):
+        mac = metodo()
+        if mac:
+            return mac
+    return "MAC-DESCONHECIDO"
+
+def verificar_internet(timeout=5):
+    """Verifica se há conexão estável (sem depender de HTTP)."""
+    hosts = [("8.8.8.8", 53), ("1.1.1.1", 53), ("8.8.4.4", 53)]
+    for host, port in hosts:
+        try:
+            sock = socket.create_connection((host, port), timeout=timeout)
+            sock.close()
+            return True
+        except:
+            continue
+    return False
+
 class LoginScreenLite(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Inventário TI - Lite")
-        
+
         # Modo Kiosk (Tela Cheia)
         self.attributes("-fullscreen", True)
         self.attributes("-topmost", True)
         # self.overrideredirect(True) # Comentado para garantir que a janela apareça no Win7
-        
-        self.configure(bg="#1e293b") # Fundo escuro atrás do card
-        
-        self.mac = get_mac_address()
+
+        self.configure(bg="#1e293b")
+
+        # Captura MAC e hostname ANTES de qualquer checagem de rede
+        # usando método robusto que funciona mesmo offline
+        self.mac = get_mac_robusto()
         self.hostname = socket.gethostname()
         self.equipamento_id = None
         self.logged_user = None
         self.logged_setor = None
-        
+        self._aguardando_internet = True
+
         # Rota de fuga secreta
         self.secret_clicks = 0
-        
+
         # Contador de falhas de rede
         self.network_failures = 0
-        
-        # UI Setup
+
+        # Exibe tela de espera de conexão
+        self._setup_splash_aguardando()
+
+        # Inicia verificação de internet e atualização em background
+        threading.Thread(target=self.check_for_updates, daemon=True).start()
+        threading.Thread(target=self._aguardar_internet_estavel, daemon=True).start()
+
+    def _setup_splash_aguardando(self):
+        """Exibe tela de verificação rápida de conexão."""
+        self._splash = tk.Frame(self, bg="#1e293b")
+        self._splash.place(relx=0.5, rely=0.5, anchor="center")
+
+        card = tk.Frame(self._splash, bg="#ffffff", padx=2, pady=2)
+        card.pack()
+
+        header = tk.Frame(card, bg="#f59e0b", height=80, width=400)
+        header.pack_propagate(False)
+        header.pack(fill="x")
+        tk.Label(header, text="ACESSO TI", font=("Arial", 14, "bold"),
+                 fg="#1e293b", bg="#f59e0b").pack(pady=25)
+
+        body = tk.Frame(card, bg="#ffffff", padx=40, pady=30)
+        body.pack(fill="both")
+
+        tk.Label(body, text="Verificando conexão...",
+                 font=("Arial", 10), fg="#64748b", bg="#ffffff").pack(pady=(0, 10))
+
+        tk.Label(body, text=f"PC: {self.hostname} | MAC: {self.mac}",
+                 font=("Arial", 8), fg="#94a3b8", bg="#ffffff").pack(pady=(15, 0))
+
+    def _aguardar_internet_estavel(self):
+        """
+        Faz uma verificação rápida de internet (máx. 5s).
+        - Com internet: inicia normalmente (online).
+        - Sem internet: inicia imediatamente em modo offline.
+        """
+        tem_internet = verificar_internet(timeout=5)
+
+        if tem_internet and not _is_valid_mac(self.mac):
+            self.mac = get_mac_robusto()
+            
+        self.after(0, lambda: self._iniciar_app_principal(online=tem_internet))
+
+    def _iniciar_app_principal(self, online=True):
+        """Remove splash e monta UI principal — online ou offline."""
+        self._aguardando_internet = False
+        if hasattr(self, '_splash'):
+            self._splash.destroy()
         self.setup_ui()
         
-        # Inicia verificação de atualização e registro em background
-        threading.Thread(target=self.check_for_updates, daemon=True).start()
-        threading.Thread(target=self.check_device_registration, daemon=True).start()
+        if online:
+            threading.Thread(target=self.check_device_registration, daemon=True).start()
+        else:
+            self.btn_acessar.config(state="normal", text="LIBERAR (OFFLINE)", bg="#f59e0b")
 
     def setup_ui(self):
         # Centralizador

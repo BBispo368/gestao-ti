@@ -6,6 +6,9 @@ import socket
 import threading
 import os
 import ctypes
+import subprocess
+import re
+import time
 from getmac import get_mac_address
 from datetime import datetime, timezone
 
@@ -15,7 +18,6 @@ try:
 except: pass
 
 import sys
-import subprocess
 
 # ============================================================
 # CONFIGURAÇÕES E VERSÃO
@@ -29,13 +31,122 @@ OFFLINE_FILE = "offline_log.json"
 # Sessão persistente para economia de recursos
 http = requests.Session()
 
+# ============================================================
+# FUNÇÕES UTILITÁRIAS — MAC ROBUSTO E VERIFICAÇÃO DE REDE
+# ============================================================
+
+def _is_valid_mac(mac):
+    """Verifica se o MAC não é nulo, zerado ou inválido."""
+    if not mac:
+        return False
+    mac_clean = mac.upper().replace("-", ":").strip()
+    return bool(re.match(r'^([0-9A-F]{2}:){5}[0-9A-F]{2}$', mac_clean)) \
+           and mac_clean not in ("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF")
+
+def _normalize_mac(mac):
+    """Normaliza separadores para dois-pontos e uppercase."""
+    return mac.upper().replace("-", ":")
+
+def _get_mac_via_getmac():
+    """Tentativa padrão usando a lib getmac."""
+    try:
+        mac = get_mac_address()
+        if mac and _is_valid_mac(mac):
+            return _normalize_mac(mac)
+    except:
+        pass
+    return None
+
+def _get_mac_via_wmi():
+    """Obtém MAC via WMI (funciona mesmo sem internet ativa)."""
+    try:
+        import wmi
+        c = wmi.WMI()
+        for nic in c.Win32_NetworkAdapterConfiguration(IPEnabled=True):
+            if nic.MACAddress and _is_valid_mac(nic.MACAddress):
+                return _normalize_mac(nic.MACAddress)
+        # Segunda tentativa: qualquer NIC com MAC válido
+        for nic in c.Win32_NetworkAdapterConfiguration():
+            if nic.MACAddress and _is_valid_mac(nic.MACAddress):
+                return _normalize_mac(nic.MACAddress)
+    except:
+        pass
+    return None
+
+def _get_mac_via_getmac_cmd():
+    """Obtém MAC via comando 'getmac /fo csv /nh' do Windows."""
+    try:
+        result = subprocess.check_output(
+            ["getmac", "/fo", "csv", "/nh"],
+            stderr=subprocess.DEVNULL, timeout=5
+        ).decode(errors="ignore")
+        for line in result.strip().splitlines():
+            parts = line.replace('"', '').split(",")
+            if len(parts) >= 1:
+                mac_candidate = parts[0].strip()
+                # getmac separa com hífen, ex: AA-BB-CC-DD-EE-FF
+                mac_candidate = _normalize_mac(mac_candidate)
+                if _is_valid_mac(mac_candidate):
+                    return mac_candidate
+    except:
+        pass
+    return None
+
+def _get_mac_via_ipconfig():
+    """Obtém MAC via ipconfig /all — último recurso."""
+    try:
+        result = subprocess.check_output(
+            ["ipconfig", "/all"],
+            stderr=subprocess.DEVNULL, timeout=5
+        ).decode(errors="ignore", encoding="cp850")
+        matches = re.findall(
+            r'[0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}[\-][0-9A-Fa-f]{2}',
+            result
+        )
+        for mac_candidate in matches:
+            mac_candidate = _normalize_mac(mac_candidate)
+            if _is_valid_mac(mac_candidate):
+                return mac_candidate
+    except:
+        pass
+    return None
+
+def get_mac_robusto():
+    """
+    Tenta obter o MAC address real do equipamento usando múltiplos métodos,
+    garantindo resultado mesmo quando o adaptador de rede está sem internet.
+    Ordem: getmac lib → WMI → getmac cmd → ipconfig
+    """
+    for metodo in (_get_mac_via_getmac, _get_mac_via_wmi,
+                   _get_mac_via_getmac_cmd, _get_mac_via_ipconfig):
+        mac = metodo()
+        if mac:
+            return mac
+    return "MAC-DESCONHECIDO"
+
 def get_pc_info():
     try:
-        mac = get_mac_address().upper()
+        mac = get_mac_robusto()
         hostname = socket.gethostname().upper()
         return mac, hostname
     except:
-        return "00:00:00:00:00:00", "UNKNOWN"
+        return "MAC-DESCONHECIDO", "PC-UNKNOWN"
+
+def verificar_internet(timeout=5):
+    """Verifica se há conexão estável com a internet."""
+    hosts = [
+        ("8.8.8.8", 53),       # Google DNS
+        ("1.1.1.1", 53),       # Cloudflare DNS
+        ("8.8.4.4", 53),       # Google DNS secundário
+    ]
+    for host, port in hosts:
+        try:
+            sock = socket.create_connection((host, port), timeout=timeout)
+            sock.close()
+            return True
+        except:
+            continue
+    return False
 
 class LoginKiosk(ctk.CTk):
     def __init__(self):
@@ -44,41 +155,106 @@ class LoginKiosk(ctk.CTk):
         self.attributes("-fullscreen", True)
         self.attributes("-topmost", True)
         self.protocol("WM_DELETE_WINDOW", lambda: None)
-        
-        self.mac, self.hostname = get_pc_info()
-        self.equipamento_id = None
-        self.is_offline_mode = False
-        self.logo_clicks = 0 # Contador para o segredo
-        
-        # Dados do usuário anterior para auto-logoff
-        self.last_user = None
-        self.last_setor = None
-        self.last_status = None
-        
-        # Contador de falhas de rede para evitar bloqueio indevido
-        self.network_failures = 0
-        
-        # Dados do usuário atual (para logoff no shutdown)
-        self.logged_user = None
-        self.logged_setor = None
 
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
-        self.setup_ui()
-        
+        # Obtém MAC e hostname ANTES de qualquer checagem de rede
+        # usando método robusto que não depende de internet ativa
+        self.mac, self.hostname = get_pc_info()
+        self.equipamento_id = None
+        self.is_offline_mode = False
+        self.logo_clicks = 0
+        self._aguardando_internet = True  # Flag: ainda na tela de espera?
+
+        # Dados do usuário anterior para auto-logoff
+        self.last_user = None
+        self.last_setor = None
+        self.last_status = None
+
+        # Contador de falhas de rede
+        self.network_failures = 0
+
+        # Dados do usuário atual (para logoff no shutdown)
+        self.logged_user = None
+        self.logged_setor = None
+
         # Define ícone da janela
         if os.path.exists("app_icon.ico"):
             try: self.iconbitmap("app_icon.ico")
             except: pass
-        
-        # Tenta sincronizar dados pendentes antes de começar
-        threading.Thread(target=self.sync_offline_data, daemon=True).start()
-        
-        # Inicia verificação de atualização em background
-        threading.Thread(target=self.check_for_updates, daemon=True).start()
-        
-        self.check_registration()
+
+        # Exibe tela de espera enquanto aguarda internet estável
+        self._setup_splash_aguardando()
+
+        # Inicia verificação de internet em background
+        threading.Thread(target=self._aguardar_internet_estavel, daemon=True).start()
+
+    def _setup_splash_aguardando(self):
+        """Exibe tela de verificação rápida de conexão."""
+        self._splash_frame = ctk.CTkFrame(self, width=420, height=260, corner_radius=20)
+        self._splash_frame.place(relx=0.5, rely=0.5, anchor="center")
+
+        ctk.CTkLabel(
+            self._splash_frame,
+            text="💻 ACESSO TI",
+            font=("Inter", 24, "bold")
+        ).pack(pady=(40, 10))
+
+        self._splash_msg = ctk.CTkLabel(
+            self._splash_frame,
+            text="Verificando conexão...",
+            font=("Inter", 13),
+            text_color="gray",
+            justify="center"
+        )
+        self._splash_msg.pack(pady=(0, 20))
+
+        ctk.CTkLabel(
+            self._splash_frame,
+            text=f"PC: {self.hostname} | MAC: {self.mac}",
+            font=("Inter", 10),
+            text_color="gray"
+        ).pack(side="bottom", pady=15)
+
+    def _aguardar_internet_estavel(self):
+        """
+        Faz uma verificação rápida de internet (máx. 5s).
+        - Com internet: inicia normalmente (online).
+        - Sem internet: inicia imediatamente em modo offline.
+        O usuário nunca fica bloqueado.
+        """
+        tem_internet = verificar_internet(timeout=5)
+
+        if tem_internet and not _is_valid_mac(self.mac):
+            # Aproveita a conexão para tentar capturar o MAC novamente
+            novo_mac, _ = get_pc_info()
+            self.mac = novo_mac
+
+        self.after(0, lambda: self._iniciar_app_principal(online=tem_internet))
+
+    def _iniciar_app_principal(self, online=True):
+        """Remove splash e monta UI principal — online ou offline."""
+        self._aguardando_internet = False
+
+        # Remove tela de verificação
+        if hasattr(self, '_splash_frame'):
+            self._splash_frame.destroy()
+
+        # Monta UI principal
+        self.setup_ui()
+
+        if online:
+            # Sincroniza dados offline pendentes
+            threading.Thread(target=self.sync_offline_data, daemon=True).start()
+            # Verifica atualização
+            threading.Thread(target=self.check_for_updates, daemon=True).start()
+            # Verifica registro do dispositivo no Firestore
+            self.check_registration()
+        else:
+            # Sem internet: abre direto em modo offline
+            self.is_offline_mode = True
+            self.enable_offline_mode()
 
     def setup_ui(self):
         self.main_frame = ctk.CTkFrame(self, width=400, height=500, corner_radius=20)
