@@ -231,3 +231,54 @@
   content: ''; position: absolute; left: -20px; top: 12px;
   width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
 }
+
+/* ── Fase 4: etiquetas de patrimônio ─────────────────────────
+   Medidas em milímetros: o navegador imprime no tamanho real
+   (desde que a impressão esteja em "100%" / "Tamanho real"). */
+.opcoes-etiqueta { padding: 16px; margin-bottom: 16px; }
+.acoes-selecao { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 10px; }
+.lista-selecao { list-style: none; max-height: 260px; overflow-y: auto; border-top: 1px solid var(--border-strong); padding: 0; margin: 0; }
+.lista-selecao li { padding: 8px 2px; border-bottom: 1px solid var(--border-strong); }
+
+.folha-etiquetas {
+  display: flex; flex-wrap: wrap; gap: 3mm;
+  background: #fff; padding: 6mm; border-radius: var(--radius-sm);
+}
+.etiqueta {
+  --largura: 70mm; --altura: 35mm;
+  width: var(--largura); height: var(--altura);
+  display: flex; gap: 2.5mm; align-items: center;
+  padding: 2mm 2.5mm; box-sizing: border-box;
+  border: 0.2mm dashed #999;              /* linha de corte */
+  background: #fff; color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+  break-inside: avoid; page-break-inside: avoid;   /* etiqueta nunca é cortada entre páginas */
+  overflow: hidden;
+}
+.etiqueta-qr { height: 100%; aspect-ratio: 1; flex-shrink: 0; }
+.etiqueta-qr svg { width: 100%; height: 100%; display: block; }
+.etiqueta-texto { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.etiqueta-empresa { font-size: 2.2mm; font-weight: 700; letter-spacing: 0.1mm; }
+.etiqueta-rotulo { font-size: 2.2mm; margin-top: 1mm; }
+.etiqueta-patrimonio { font-size: 7mm; font-weight: 800; }
+.etiqueta-modelo { font-size: 2.4mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.folha-etiquetas.pequena .etiqueta { --largura: 50mm; --altura: 25mm; }
+.folha-etiquetas.pequena .etiqueta-patrimonio { font-size: 5mm; }
+.folha-etiquetas.pequena .etiqueta-empresa,
+.folha-etiquetas.pequena .etiqueta-rotulo { font-size: 1.8mm; }
+.folha-etiquetas.pequena .etiqueta-modelo { font-size: 2mm; }
+.folha-etiquetas.grande .etiqueta { --largura: 90mm; --altura: 50mm; }
+.folha-etiquetas.grande .etiqueta-patrimonio { font-size: 10mm; }
+.folha-etiquetas.grande .etiqueta-empresa,
+.folha-etiquetas.grande .etiqueta-rotulo,
+.folha-etiquetas.grande .etiqueta-modelo { font-size: 3mm; }
+
+/* Na impressão: só a folha de etiquetas, sem menu, cabeçalho nem opções. */
+@media print {
+  @page { size: A4; margin: 8mm; }
+  .sidebar, .sidebar-backdrop, .top-header, .nao-imprimir, #toast-container, .fab { display: none !important; }
+  html, body, .main-wrapper, .main-content { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+  .folha-etiquetas { padding: 0; gap: 2mm; border-radius: 0; }
+  .etiqueta { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

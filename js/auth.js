@@ -206,8 +206,8 @@ if (loginForm) {
 
     try {
       await signInWithEmailAndPassword(auth, email, password);
-      // Success: Firebase onAuthStateChanged will handle redirect
-      window.location.href = 'index.html';
+      // Sucesso: volta para a página pedida antes do login (ou o Dashboard)
+      window.location.href = destinoAposLogin();
     } catch (error) {
       console.error("Erro no login:", error);
       errorMessage.textContent = 'E-mail ou senha incorretos. Tente novamente.';
@@ -216,6 +216,21 @@ if (loginForm) {
       btnLogin.disabled = false;
     }
   });
+}
+
+// Volta para a página que a pessoa tentou abrir antes do login (ex.: QR da etiqueta
+// do celular → celulares.html?id=...). Só aceita uma página .html deste site
+// (nada de endereço externo), para ninguém usar o login como "trampolim" para outro site.
+function guardarDestino() {
+  const pagina = window.location.pathname.split('/').pop() + window.location.search;
+  if (/^[a-z_]+\.html(\?[A-Za-z0-9=&_-]*)?$/.test(pagina)) sessionStorage.setItem('voltarPara', pagina);
+}
+
+function destinoAposLogin() {
+  const destino = sessionStorage.getItem('voltarPara');
+  sessionStorage.removeItem('voltarPara');
+  return destino && /^[a-z_]+\.html(\?[A-Za-z0-9=&_-]*)?$/.test(destino) && !destino.startsWith('login.html')
+    ? destino : 'index.html';
 }
 
 // 2. Global Auth Check
@@ -231,7 +246,7 @@ export function checkAuth() {
         return;
       }
       if (isLoginPage) {
-        window.location.href = 'index.html';
+        window.location.href = destinoAposLogin();
       }
 
       try {
@@ -259,6 +274,7 @@ export function checkAuth() {
       updateUserInfo(user);
     } else {
       if (!isLoginPage) {
+        guardarDestino();
         window.location.href = 'login.html';
       }
     }

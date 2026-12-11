@@ -76,10 +76,24 @@ function iniciarListaEmTempoReal() {
     celulares.sort((a, b) => (b.atualizadoEm?.toMillis?.() || 0) - (a.atualizadoEm?.toMillis?.() || 0));
     atualizarIndicadores();
     renderizarLista();
+    abrirAparelhoDoLink();
   }, (erro) => {
     console.error('Erro ao ouvir celulares:', erro);
     $('listaCelulares').innerHTML = `<div class="empty-state"><h3>Erro ao carregar dados</h3><p>${escapar(erro.message)}</p></div>`;
   });
+}
+
+// QR da etiqueta: celulares.html?id=IMEI1 abre direto a ficha do aparelho.
+// Roda uma vez só, na primeira carga da lista (as próximas atualizações não reabrem).
+let linkJaTratado = false;
+function abrirAparelhoDoLink() {
+  if (linkJaTratado) return;
+  linkJaTratado = true;
+  const id = new URLSearchParams(location.search).get('id');
+  if (!id) return;
+  const aparelho = celulares.find((c) => c.id === id);
+  if (aparelho) abrirFormulario(aparelho);
+  else showToast('Aparelho da etiqueta não encontrado (pode ter sido excluído).', 'error');
 }
 
 function atualizarIndicadores() {
@@ -487,6 +501,7 @@ function mostrarVinculo(c) {
   $('btnVincular').hidden = !!r || c.status === 'baixado';
   $('btnDevolver').hidden = !r;
   $('btnGerarTermo').hidden = !r;
+  $('btnEtiqueta').onclick = () => { location.href = `etiquetas.html?ids=${encodeURIComponent(c.id)}`; };
   carregarHistorico(c.id);
 }
 

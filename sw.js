@@ -14,12 +14,13 @@
 // ============================================================
 
 // Mude a versão quando quiser forçar a limpeza do cache antigo.
-const CACHE = 'inventario-ti-v3';
+const CACHE = 'inventario-ti-v4';
 
 // Arquivos básicos guardados já na instalação.
 const ARQUIVOS_BASE = [
   'celulares.html',
   'responsaveis.html',
+  'etiquetas.html',
   'login.html',
   'css/style.css',
   'css/mobile.css',
@@ -33,6 +34,7 @@ const ARQUIVOS_BASE = [
   'js/celulares/vinculos.js',
   'js/celulares/responsaveis.js',
   'js/celulares/termo.js',
+  'js/celulares/etiquetas.js',
   'img/app_logo.png',
   'img/icon-192.png'
 ];
