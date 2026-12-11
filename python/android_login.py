@@ -178,19 +178,21 @@ class TabletLoginApp(App):
                 }
                 
                 response = requests.post(url, json=payload, timeout=10)
-                results = response.json()
-
-                if results and 'document' in results[0]:
-                    doc = results[0]['document']
-                    self.equipamento_id = doc['name'].split('/')[-1]
-                    status = doc.get('fields', {}).get('status', {}).get('stringValue', 'Desconhecido')
-                    
-                    if status != self.status_atual:
-                        self.status_atual = status
-                        Clock.schedule_once(lambda dt: self.update_ui_state(status))
+                if response.status_code == 200:
+                    results = response.json()
+                    if results and 'document' in results[0]:
+                        doc = results[0]['document']
+                        self.equipamento_id = doc['name'].split('/')[-1]
+                        status = doc.get('fields', {}).get('status', {}).get('stringValue', 'Desconhecido')
+                        
+                        if status != self.status_atual:
+                            self.status_atual = status
+                            Clock.schedule_once(lambda dt: self.update_ui_state(status))
+                    else:
+                        # Auto-registro se não encontrar (e a consulta rodou com sucesso)
+                        self._auto_register_device()
                 else:
-                    # Auto-registro se não encontrar
-                    self._auto_register_device()
+                    print(f"Erro ao buscar dispositivo no Firestore (HTTP {response.status_code}): {response.text}")
 
             except Exception as e:
                 print(f"Erro monitoramento: {e}")
@@ -220,6 +222,7 @@ class TabletLoginApp(App):
             }
             
             response = requests.post(url, json=payload, timeout=10)
+            response.raise_for_status()
             data = response.json()
             
             if 'name' in data:
@@ -266,7 +269,8 @@ class TabletLoginApp(App):
                     "data_ultima_ativacao": {"timestampValue": now}
                 }
             }
-            requests.patch(update_url, json=payload, timeout=10)
+            response_patch = requests.patch(update_url, json=payload, timeout=10)
+            response_patch.raise_for_status()
             
             # 2. Registra Movimentação
             mov_url = f"{BASE_URL}/movimentacoes?key={FIREBASE_API_KEY}"
@@ -281,7 +285,8 @@ class TabletLoginApp(App):
                     "origem": {"stringValue": "android_app"}
                 }
             }
-            requests.post(mov_url, json=mov_payload, timeout=10)
+            response_post = requests.post(mov_url, json=mov_payload, timeout=10)
+            response_post.raise_for_status()
             
             # Sucesso: A UI vai atualizar no próximo loop do monitor_firestore ou forçamos agora
             self.status_atual = "Em Uso"

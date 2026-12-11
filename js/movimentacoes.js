@@ -1,9 +1,10 @@
+import { esc, jsArg, csvCell, LIMITE_LISTA, avisoLimite } from './utils.js';
 // ============================================================
 //  movimentacoes.js — Histórico de Movimentações
 // ============================================================
 import { db } from './firebase-config.js';
 import {
-  collection, onSnapshot, query, orderBy, limit
+  collection, onSnapshot, query, orderBy, limit, where, Timestamp
 } from "https://www.gstatic.com/firebasejs/11.7.1/firebase-firestore.js";
 
 // ── Estado ───────────────────────────────────────────────────
@@ -54,28 +55,60 @@ const acaoCfg = {
   logoff:     { label: 'Logoff',     cls: 'badge-muted',   icon: 'fa-right-from-bracket',  dot: '#64748b' },
   ativacao:   { label: 'Ativação',   cls: 'badge-accent',  icon: 'fa-plug-circle-check',   dot: '#6366f1' },
   manutencao: { label: 'Manutenção', cls: 'badge-warning', icon: 'fa-wrench',              dot: '#f59e0b' },
+  // v2 (quiosque/agente C# e painel) — ARQUITETURA_V2.md
+  login_offline:        { label: 'Login (offline)',      cls: 'badge-info',    icon: 'fa-wifi',               dot: '#22d3ee' },
+  bypass:               { label: 'Bypass',               cls: 'badge-bypass',  icon: 'fa-triangle-exclamation', dot: '#ef4444' },
+  auto_logoff:          { label: 'Logoff automático',    cls: 'badge-warning', icon: 'fa-clock-rotate-left',  dot: '#f59e0b' },
+  dispositivo_aprovado: { label: 'Dispositivo aprovado', cls: 'badge-success', icon: 'fa-laptop-code',        dot: '#10b981' },
+  dispositivo_revogado: { label: 'Dispositivo revogado', cls: 'badge-danger',  icon: 'fa-ban',                dot: '#ef4444' },
 };
 
 function acaoBadge(acao) {
-  const cfg = acaoCfg[acao] || { label: acao || '—', cls: 'badge-muted', icon: 'fa-circle', dot: '#64748b' };
+  const cfg = (Object.prototype.hasOwnProperty.call(acaoCfg, acao) && acaoCfg[acao]) || { label: acao || '—', cls: 'badge-muted', icon: 'fa-circle', dot: '#64748b' };
   return `<span class="badge ${cfg.cls}">
-    <i class="fa-solid ${cfg.icon}"></i> ${cfg.label}
+    <i class="fa-solid ${cfg.icon}"></i> ${esc(cfg.label)}
   </span>`;
 }
 
-function origemBadge(origem) {
+function origemBadgeTexto(origem) {
   if (!origem) return '<span class="text-muted text-sm">—</span>';
+  if (origem === 'auto_logoff_on_login') {
+    return `<span class="badge badge-warning" title="Logoff gerado porque outra pessoa fez login no equipamento"><i class="fa-solid fa-user-clock" style="margin-right:4px;"></i>Auto-logoff (novo login)</span>`;
+  }
+  if (origem === 'quiosque_v2') {
+    return `<span class="badge badge-muted"><i class="fa-solid fa-desktop" style="margin-right:4px;"></i>Quiosque</span>`;
+  }
+  if (origem === 'agente_v2') {
+    return `<span class="badge badge-muted"><i class="fa-solid fa-gears" style="margin-right:4px;"></i>Agente</span>`;
+  }
   const isDesktop = origem === 'script_desktop';
   return isDesktop
     ? `<span class="badge badge-muted"><i class="fa-solid fa-desktop" style="margin-right:4px;"></i>Script</span>`
     : `<span class="badge badge-muted"><i class="fa-solid fa-globe" style="margin-right:4px;"></i>Web</span>`;
 }
 
+// Origem + selo "dispositivo" quando a movimentação veio de um dispositivo autenticado
+// (dispositivo_uid só é aceito pelas regras quando é o próprio PC aprovado que grava).
+function origemBadge(m) {
+  const base = origemBadgeTexto(m.origem);
+  if (typeof m.dispositivo_uid !== 'string' || !m.dispositivo_uid) return base;
+  return `${base} <span class="badge badge-accent" title="Registrado pelo dispositivo ${esc(m.dispositivo_uid)}"><i class="fa-solid fa-laptop-code" style="margin-right:4px;"></i>dispositivo</span>`;
+}
+
 let todosEquipamentos = [];
 let todasManutencoes  = [];
 
 function consolidarDados() {
-  const logs = todasMovimentacoes.map(m => ({ ...m, source: 'log' }));
+  const logs = todasMovimentacoes.map(m => {
+    const equip = todosEquipamentos.find(e => e.id === m.equipamento_id);
+    return {
+      ...m,
+      equipamento_nome: m.equipamento_nome || equip?.nome || 'Equipamento',
+      nome_pc:          m.nome_pc || equip?.nome_pc || '',
+      mac_address:      m.mac_address || equip?.mac_address || '',
+      source:           'log'
+    };
+  });
   
   const mans = todasManutencoes.map(m => {
     const equip = todosEquipamentos.find(e => e.id === m.equipamento_id);
@@ -120,7 +153,9 @@ function aplicarFiltros() {
     const ts = tsToDate(m.timestamp);
     if (de  && ts && ts < de)  return false;
     if (ate && ts && ts > ate) return false;
-    if (acao  && m.acao !== acao)             return false;
+    if (acao === 'origem:auto_logoff_on_login') {
+      if (m.origem !== 'auto_logoff_on_login') return false;
+    } else if (acao && m.acao !== acao)       return false;
     if (setor && m.usuario_setor !== setor)   return false;
     if (termo) {
       const campos = [
@@ -142,6 +177,7 @@ function aplicarFiltros() {
 function setDateRange(de, ate) {
   filterDe.value  = de  ? de.toISOString().split('T')[0]  : '';
   filterAte.value = ate ? ate.toISOString().split('T')[0] : '';
+  assinarMovimentacoes();
   aplicarFiltros();
 }
 
@@ -166,6 +202,7 @@ document.getElementById('btnLimpar').addEventListener('click', () => {
   filterSetor.value  = '';
   filterDe.value     = '';
   filterAte.value    = '';
+  assinarMovimentacoes();
   aplicarFiltros();
 });
 
@@ -270,17 +307,17 @@ function renderTabela() {
           <div style="font-size:11px;color:var(--text-muted);">${hora}</div>
         </td>
         <td>
-          <div class="equip-name">${m.equipamento_nome || '—'}</div>
-          <div class="equip-meta">${m.nome_pc || m.mac_address || ''}</div>
+          <div class="equip-name">${esc(m.equipamento_nome || '—')}</div>
+          <div class="equip-meta">${esc(m.nome_pc || m.mac_address || '')}</div>
         </td>
         <td>
-          <div style="font-weight:500;">${m.usuario_nome || '—'}</div>
+          <div style="font-weight:500;">${esc(m.usuario_nome || '—')}</div>
         </td>
         <td>
-          <span class="badge badge-muted">${m.usuario_setor || '—'}</span>
+          <span class="badge badge-muted">${esc(m.usuario_setor || '—')}</span>
         </td>
         <td>${acaoBadge(m.acao)}</td>
-        <td>${origemBadge(m.origem)}</td>
+        <td>${origemBadge(m)}</td>
       </tr>`;
   }).join('');
 }
@@ -298,7 +335,7 @@ document.getElementById('btnExportar').addEventListener('click', () => {
       m.equipamento_nome, m.nome_pc,
       m.usuario_nome, m.usuario_setor,
       m.acao, m.status_anterior, m.status_novo, m.origem
-    ].map(v => `"${(v || '').toString().replace(/"/g, '""')}"`).join(',');
+    ].map(csvCell).join(',');
   });
 
   const csv  = [headers.join(','), ...rows].join('\n');
@@ -313,21 +350,53 @@ document.getElementById('btnExportar').addEventListener('click', () => {
 });
 
 // ── Listeners Firestore ───────────────────────────────────────
-onSnapshot(collection(db, 'equipamentos'), (snap) => {
-  todosEquipamentos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  consolidarDados();
-});
+// movimentacoes cresce sem parar (e o legado/dispositivos gravam nela): o listener
+// traz no máximo LIMITE_MOVS, as mais recentes. Com filtro de datas, a consulta vai
+// ao servidor com where no timestamp (mesmo campo do orderBy: sem índice composto).
+const LIMITE_MOVS = 500;
+let pararMovs = null;
+let chaveMovs = null;
 
-onSnapshot(collection(db, 'manutencoes'), (snap) => {
-  todasManutencoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  consolidarDados();
-});
-
-onSnapshot(collection(db, 'movimentacoes'), (snap) => {
-  todasMovimentacoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  consolidarDados();
-}, (err) => {
+function erroMovs(err) {
   console.error(err);
   document.getElementById('connectionStatus').textContent = 'Erro';
   document.querySelector('.status-dot').style.background = '#ef4444';
+}
+
+function assinarMovimentacoes() {
+  const de  = filterDe.value  ? new Date(filterDe.value  + 'T00:00:00') : null;
+  const ate = filterAte.value ? new Date(filterAte.value + 'T23:59:59.999') : null;
+  const chave = `${de?.getTime() || ''}|${ate?.getTime() || ''}`;
+  if (chave === chaveMovs) return;        // mesmo intervalo: mantém o listener
+  chaveMovs = chave;
+  if (pararMovs) pararMovs();
+
+  const filtros = [];
+  if (de  && !isNaN(de))  filtros.push(where('timestamp', '>=', Timestamp.fromDate(de)));
+  if (ate && !isNaN(ate)) filtros.push(where('timestamp', '<=', Timestamp.fromDate(ate)));
+  const q = query(collection(db, 'movimentacoes'), ...filtros, orderBy('timestamp', 'desc'), limit(LIMITE_MOVS));
+
+  pararMovs = onSnapshot(q, (snap) => {
+    todasMovimentacoes = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    subtitleCount.textContent = snap.size >= LIMITE_MOVS
+      ? `Exibindo as ${LIMITE_MOVS} movimentações mais recentes${filtros.length ? ' do período' : ''} — use o filtro de datas para ver outras.`
+      : `${snap.size} movimentação(ões) carregada(s)${filtros.length ? ' no período' : ''}.`;
+    consolidarDados();
+  }, erroMovs);
+}
+
+[filterDe, filterAte].forEach(el => el.addEventListener('change', assinarMovimentacoes));
+
+onSnapshot(query(collection(db, 'equipamentos'), limit(LIMITE_LISTA)), (snap) => {
+  todosEquipamentos = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+  avisoLimite('equipamentos', snap.size, 'equipamentos');
+  consolidarDados();
 });
+
+onSnapshot(query(collection(db, 'manutencoes'), limit(LIMITE_LISTA)), (snap) => {
+  todasManutencoes = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+  avisoLimite('manutencoes', snap.size, 'manutenções');
+  consolidarDados();
+});
+
+assinarMovimentacoes();

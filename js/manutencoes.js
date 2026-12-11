@@ -1,10 +1,11 @@
+import { esc, jsArg, csvCell, LIMITE_LISTA, avisoLimite } from './utils.js';
 // ============================================================
 //  manutencoes.js — CRUD completo de Manutenções
 // ============================================================
 import { db } from './firebase-config.js';
 import {
   collection, doc, addDoc, updateDoc, deleteDoc,
-  onSnapshot, query, orderBy, serverTimestamp
+  onSnapshot, query, orderBy, limit, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.7.1/firebase-firestore.js";
 
 // ── Estado ───────────────────────────────────────────────────
@@ -71,7 +72,7 @@ function statusBadge(status, agendamento) {
     'Concluída': `<span class="badge badge-success"><i class="fa-solid fa-circle-check"></i> Concluída</span>`,
     'Pendente':  `<span class="badge badge-warning"><i class="fa-solid fa-hourglass-half"></i> Pendente</span>`,
   };
-  return map[status] || `<span class="badge badge-muted">${status}</span>`;
+  return map[status] || `<span class="badge badge-muted">${esc(status)}</span>`;
 }
 
 function tipoBadge(tipo) {
@@ -84,7 +85,7 @@ function agendamentoLabel(agendamento, status) {
   if (!agendamento) return '<span class="venc-none">—</span>';
   const hoje = new Date();
   const data = parseDate(agendamento);
-  const fmt  = formatDate(agendamento);
+  const fmt  = esc(formatDate(agendamento));
   const diff = Math.ceil((data - hoje) / (1000 * 60 * 60 * 24));
 
   if (status === 'Concluída') return `<span class="venc-ok">${fmt}</span>`;
@@ -165,7 +166,7 @@ function atualizarSelectEquipamentos() {
     .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''))
     .forEach(e => {
       const label = `${e.nome || '—'}${e.patrimonio ? ' [' + e.patrimonio + ']' : ''}`;
-      selForm.innerHTML += `<option value="${e.id}">${label}</option>`;
+      selForm.innerHTML += `<option value="${esc(e.id)}">${esc(label)}</option>`;
       const opt = document.createElement('option');
       opt.value = e.id; opt.textContent = label;
       if (e.id === valAtual) opt.selected = true;
@@ -192,33 +193,33 @@ function renderTabela() {
   tbody.innerHTML = filtradas.map(m => `
     <tr>
       <td>
-        <div class="equip-name">${m.equipamento_nome || '—'}</div>
-        <div class="equip-meta">${m.equipamento_id ? 'ID: ' + m.equipamento_id.slice(0,8) + '…' : ''}</div>
+        <div class="equip-name">${esc(m.equipamento_nome || '—')}</div>
+        <div class="equip-meta">${m.equipamento_id ? 'ID: ' + esc(m.equipamento_id.slice(0,8)) + '…' : ''}</div>
       </td>
       <td>${tipoBadge(m.tipo)}</td>
       <td>
         <div style="max-width:200px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;">
-          ${m.descricao || '—'}
+          ${esc(m.descricao || '—')}
         </div>
       </td>
       <td>${agendamentoLabel(m.data_agendamento, m.status_manutencao)}</td>
       <td>
         ${m.data_execucao
-          ? `<span style="font-size:13px;">${formatDate(m.data_execucao)}</span>`
+          ? `<span style="font-size:13px;">${esc(formatDate(m.data_execucao))}</span>`
           : '<span class="text-muted text-sm">—</span>'}
       </td>
       <td>${statusBadge(m.status_manutencao, m.data_agendamento)}</td>
       <td>
         <div class="action-btns">
           ${m.status_manutencao !== 'Concluída'
-            ? `<button class="btn-icon-sm done" title="Marcar como Concluída" onclick="concluirManutencao('${m.id}')">
+            ? `<button class="btn-icon-sm done" title="Marcar como Concluída" onclick="concluirManutencao(${jsArg(m.id)})">
                 <i class="fa-solid fa-check"></i>
                </button>`
             : ''}
-          <button class="btn-icon-sm" title="Editar" onclick="editarManutencao('${m.id}')">
+          <button class="btn-icon-sm" title="Editar" onclick="editarManutencao(${jsArg(m.id)})">
             <i class="fa-solid fa-pen"></i>
           </button>
-          <button class="btn-icon-sm del" title="Excluir" onclick="deletarManutencao('${m.id}','${(m.equipamento_nome||'').replace(/'/g,"\\'")}')">
+          <button class="btn-icon-sm del" title="Excluir" onclick="deletarManutencao(${jsArg(m.id)})">
             <i class="fa-solid fa-trash"></i>
           </button>
         </div>
@@ -404,7 +405,7 @@ window.editarManutencao = (id) => {
 };
 
 // ── Deletar ───────────────────────────────────────────────────
-window.deletarManutencao = (id, nome) => abrirConfirm(id, nome);
+window.deletarManutencao = (id, nome) => abrirConfirm(id, nome ?? todasManutencoes.find(m => m.id === id)?.equipamento_nome ?? '');
 
 document.getElementById('btnConfirmSim').addEventListener('click', async () => {
   if (!manIdParaDeletar) return;
@@ -434,7 +435,7 @@ document.getElementById('btnExportar').addEventListener('click', () => {
     m.equipamento_nome, m.tipo, m.descricao,
     formatDate(m.data_agendamento), formatDate(m.data_execucao),
     m.status_manutencao, m.observacoes
-  ].map(v => `"${(v || '').toString().replace(/"/g, '""')}"`).join(','));
+  ].map(csvCell).join(','));
 
   const csv  = [headers.join(','), ...rows].join('\n');
   const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -450,18 +451,20 @@ document.getElementById('btnExportar').addEventListener('click', () => {
 // ── Listeners Firestore ───────────────────────────────────────
 // Equipamentos (para popular selects)
 onSnapshot(
-  query(collection(db, 'equipamentos'), orderBy('nome')),
+  query(collection(db, 'equipamentos'), orderBy('nome'), limit(LIMITE_LISTA)),
   (snap) => {
-    todosEquipamentos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    todosEquipamentos = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    avisoLimite('equipamentos', snap.size, 'equipamentos');
     atualizarSelectEquipamentos();
   }
 );
 
 // Manutenções (tempo real)
 onSnapshot(
-  query(collection(db, 'manutencoes'), orderBy('data_agendamento', 'desc')),
+  query(collection(db, 'manutencoes'), orderBy('data_agendamento', 'desc'), limit(LIMITE_LISTA)),
   (snap) => {
-    todasManutencoes = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    todasManutencoes = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    avisoLimite('manutencoes', snap.size, 'manutenções');
     aplicarFiltros();
   },
   (err) => {

@@ -1,0 +1,188 @@
+/* ============================================================
+   mobile.css — Estilos do módulo de Celulares (mobile-first)
+   ------------------------------------------------------------
+   "Mobile-first" = escrevemos primeiro o estilo para tela de
+   celular e depois, com @media (min-width: ...), ajustamos para
+   telas maiores. Reaproveita as cores do style.css (var(--...)).
+   ============================================================ */
+
+/* ── Menu no celular ─────────────────────────────────────── */
+.btn-menu-mobile { display: none; }
+.sidebar-backdrop {
+  position: fixed; inset: 0; z-index: 90;
+  background: rgba(0,0,0,0.6);
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--transition);
+}
+@media (max-width: 900px) {
+  .btn-menu-mobile { display: flex; }
+  .sidebar { transition: transform var(--transition); }
+  .sidebar-backdrop.open { opacity: 1; pointer-events: all; }
+  .top-header { padding: 0 12px; }
+}
+
+/* ── Botões maiores para o dedo (mínimo ~48px de altura) ── */
+.btn-grande { padding: 12px 20px; font-size: 15px; }
+
+/* Botão flutuante (só no celular) */
+.fab {
+  display: none;
+  position: fixed;
+  right: 20px;
+  /* env(safe-area-inset-bottom): espaço da barra de gestos do celular */
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: 64px; height: 64px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 24px;
+  box-shadow: 0 6px 20px var(--accent-glow), var(--shadow);
+  z-index: 150;
+  align-items: center; justify-content: center;
+}
+.fab:active { transform: scale(0.95); }
+@media (max-width: 600px) {
+  .fab { display: flex; }
+  .page-header-actions { display: none; } /* no celular, o FAB substitui o botão do topo */
+}
+
+/* ── Indicadores compactos ──────────────────────────────── */
+.kpi-compacto { grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
+.kpi-compacto .kpi-card { padding: 12px 16px; }
+.kpi-compacto .kpi-value { font-size: 22px; }
+@media (min-width: 700px) {
+  .kpi-compacto { grid-template-columns: repeat(4, 1fr); }
+}
+.kpi-card.info::before { background: var(--info); }
+
+/* ── Filtros ────────────────────────────────────────────── */
+.filtros-celular { display: grid; gap: 10px; margin-bottom: 16px; }
+.filtros-celular .search-bar input { padding: 12px 0; font-size: 16px; }
+@media (min-width: 700px) {
+  .filtros-celular { grid-template-columns: 1fr 220px; }
+}
+
+/* ── Lista em cartões ───────────────────────────────────── */
+.lista-celulares { display: grid; gap: 12px; }
+@media (min-width: 700px)  { .lista-celulares { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1200px) { .lista-celulares { grid-template-columns: repeat(3, 1fr); } }
+.lista-celulares .empty-state { grid-column: 1 / -1; }
+
+.cartao-celular {
+  /* É um <button>: assim funciona com toque, teclado e leitor de tela. */
+  display: block; width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  color: var(--text-primary);
+  transition: border-color var(--transition), transform var(--transition);
+}
+.cartao-celular:hover { border-color: var(--accent); }
+.cartao-celular:active { transform: scale(0.99); }
+.cartao-topo { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cartao-modelo { font-weight: 700; font-size: 15px; }
+.cartao-sub { font-size: 12px; color: var(--text-muted); min-height: 18px; }
+.cartao-dados { display: grid; grid-template-columns: repeat(3, auto); gap: 8px; margin-top: 10px; }
+.cartao-dados dt { font-size: 10px; text-transform: uppercase; letter-spacing: .5px; color: var(--text-muted); }
+.cartao-dados dd { font-size: 12px; font-variant-numeric: tabular-nums; word-break: break-all; }
+
+/* ── Formulário ─────────────────────────────────────────── */
+.secao-form {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px;
+  color: var(--text-muted); margin: 8px 0 12px;
+}
+.opcional { font-weight: 400; color: var(--text-muted); }
+
+/* Campos com 16px de fonte: abaixo disso o iPhone dá zoom ao tocar no campo. */
+.form-tela-cheia .form-control { font-size: 16px; padding: 12px 14px; }
+
+/* Campo + botão de câmera lado a lado */
+.campo-com-leitor { display: flex; gap: 8px; }
+.campo-com-leitor .form-control { flex: 1; font-variant-numeric: tabular-nums; letter-spacing: .5px; }
+.btn-ler {
+  flex-shrink: 0;
+  width: 52px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: 18px;
+}
+.btn-ler:active { transform: scale(0.95); }
+
+.dica-campo { display: block; font-size: 12px; margin-top: 4px; min-height: 16px; }
+.dica-campo.ok   { color: var(--success); }
+.dica-campo.erro { color: var(--danger); }
+
+.dica-tac {
+  display: block; font-size: 13px; padding: 10px 12px; margin-bottom: 12px;
+  border-radius: var(--radius-sm); border-left: 3px solid;
+}
+.dica-tac.ok   { background: var(--success-light); border-color: var(--success); }
+.dica-tac.novo { background: var(--info-light); border-color: var(--info); }
+
+.erros-form {
+  background: var(--danger-light); border-left: 3px solid var(--danger);
+  border-radius: var(--radius-sm); padding: 12px 14px; font-size: 13px;
+}
+.erros-form ul { margin: 6px 0 0 18px; list-style: disc; }
+
+.modal-footer .espacador { flex: 1; }
+
+/* No celular o formulário ocupa a tela toda (mais espaço para digitar). */
+@media (max-width: 600px) {
+  .form-tela-cheia { padding: 0; align-items: stretch; }
+  .form-tela-cheia .modal {
+    max-width: none; max-height: none; height: 100%;
+    border-radius: 0; border: none;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .form-tela-cheia .modal-footer {
+    position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom));
+    background: var(--bg-secondary);
+    margin: 16px -16px 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    flex-wrap: wrap;
+  }
+  .form-tela-cheia .modal-footer .btn { flex: 1; justify-content: center; padding: 14px; font-size: 15px; }
+  .form-tela-cheia .modal-footer .espacador { display: none; }
+}
+
+/* Caixa do UID no aviso de acesso */
+.uid-box { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.uid-box code { background: var(--bg-tertiary); padding: 6px 10px; border-radius: 6px; word-break: break-all; color: var(--text-primary); }
+
+/* ── Leitor de código de barras (tela cheia) ────────────── */
+.leitor-overlay {
+  position: fixed; inset: 0; z-index: 500;
+  background: #000;
+  display: none;
+  flex-direction: column;
+}
+.leitor-overlay.open { display: flex; }
+.leitor-topo {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  color: #fff; font-size: 17px;
+}
+.leitor-acoes { display: flex; gap: 10px; }
+.btn-leitor {
+  width: 52px; height: 52px; border-radius: 50%;
+  background: rgba(255,255,255,0.15); color: #fff; font-size: 20px;
+}
+.btn-leitor.ativo { background: #facc15; color: #000; } /* lanterna acesa */
+
+/* Área do vídeo: ocupa todo o espaço que sobra (boa parte da tela). */
+/* A biblioteca calcula a moldura de leitura pelo tamanho do vídeo,
+   por isso só fixamos a largura e deixamos a altura proporcional. */
+#leitorVideo { flex: 1; width: 100%; overflow: hidden; border: none !important; }
+#leitorVideo video { width: 100% !important; }
+
+.leitor-aviso {
+  margin: 0;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+  font-size: 14px; white-space: pre-line; text-align: center;
+  min-height: 80px;
+}
+.leitor-aviso.info { color: #e2e8f0; background: #111827; }
+.leitor-aviso.erro { color: #fff; background: #7f1d1d; }

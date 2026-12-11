@@ -27,24 +27,18 @@
       overflow: hidden;
     }
 
-    /* Decorative blobs */
+    /* Decorative blobs — gradiente radial estático (sem filter: blur nem animação infinita,
+       que obrigavam a GPU a refazer o desfoque a cada quadro e travavam a página) */
     .blob {
       position: absolute;
-      width: 400px;
-      height: 400px;
-      background: var(--accent-glow);
-      filter: blur(80px);
+      width: 560px;
+      height: 560px;
       border-radius: 50%;
       z-index: 0;
-      animation: float 20s infinite alternate;
+      pointer-events: none;
     }
-    .blob-1 { top: -100px; right: -100px; background: rgba(37, 99, 235, 0.2); }
-    .blob-2 { bottom: -100px; left: -100px; background: rgba(139, 92, 246, 0.15); }
-
-    @keyframes float {
-      from { transform: translate(0, 0); }
-      to { transform: translate(50px, 50px); }
-    }
+    .blob-1 { top: -180px; right: -180px; background: radial-gradient(circle, rgba(37, 99, 235, 0.22) 0%, rgba(37, 99, 235, 0) 70%); }
+    .blob-2 { bottom: -180px; left: -180px; background: radial-gradient(circle, rgba(139, 92, 246, 0.16) 0%, rgba(139, 92, 246, 0) 70%); }
 
     .login-container {
       position: relative;
@@ -52,9 +46,8 @@
       width: 100%;
       max-width: 400px;
       padding: 2rem;
-      background: var(--glass-bg);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      /* Fundo sólido translúcido no lugar de backdrop-filter (mesmo visual, sem custo de GPU) */
+      background: rgba(17, 24, 39, 0.82);
       border: 1px solid var(--glass-border);
       border-radius: 24px;
       box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);

@@ -1,3 +1,4 @@
+import { esc, jsArg, LIMITE_LISTA, avisoLimite } from './utils.js';
 // ============================================================
 //  dashboard.js — Lógica do Dashboard Principal
 // ============================================================
@@ -83,9 +84,10 @@ function initChart(emUso, estoque, manutencao) {
 
 // ── Carregar Equipamentos (tempo real) ───────────────────────
 function loadEquipamentos() {
-  const q = collection(db, 'equipamentos');
+  const q = query(collection(db, 'equipamentos'), limit(LIMITE_LISTA));
 
   onSnapshot(q, (snap) => {
+    avisoLimite('equipamentos', snap.size, 'equipamentos');
     let total = 0, emUso = 0, estoque = 0, manutencao = 0;
     const hoje = new Date();
     const em7dias = new Date();
@@ -188,7 +190,7 @@ function renderAlertas(alertas) {
       <div class="alert-box ${type} ${extra}">
         <i class="fa-solid ${icon}"></i>
         <div class="alert-body">
-          <strong>${a.nome}</strong>
+          <strong>${esc(a.nome)}</strong>
           <br><span><i class="fa-regular fa-clock" style="margin-right:4px;"></i>${desc}</span>
         </div>
         <span class="badge badge-${type}" style="margin-left:auto;white-space:nowrap;">${label}</span>
@@ -228,20 +230,25 @@ function loadMovimentacoes() {
         'logoff':     '<span class="badge badge-muted">Logoff</span>',
         'ativacao':   '<span class="badge badge-accent">Ativação</span>',
         'manutencao': '<span class="badge badge-warning">Manutenção</span>',
+        'login_offline':        '<span class="badge badge-info">Login (offline)</span>',
+        'bypass':               '<span class="badge badge-bypass">Bypass</span>',
+        'auto_logoff':          '<span class="badge badge-warning">Logoff automático</span>',
+        'dispositivo_aprovado': '<span class="badge badge-success">Dispositivo aprovado</span>',
+        'dispositivo_revogado': '<span class="badge badge-danger">Dispositivo revogado</span>',
       };
 
       return `
         <tr>
           <td>
-            <div style="font-weight:600;">${d.equipamento_nome || '—'}</div>
-            <div style="font-size:11px;color:var(--text-muted);">${d.nome_pc || ''}</div>
+            <div style="font-weight:600;">${esc(d.equipamento_nome || '—')}</div>
+            <div style="font-size:11px;color:var(--text-muted);">${esc(d.nome_pc || '')}</div>
           </td>
           <td>
-            <div>${d.usuario_nome || '—'}</div>
-            <div style="font-size:11px;color:var(--text-muted);">Mat: ${d.usuario_matricula || '—'}</div>
+            <div>${esc(d.usuario_nome || '—')}</div>
+            <div style="font-size:11px;color:var(--text-muted);">Mat: ${esc(d.usuario_matricula || '—')}</div>
           </td>
-          <td><span class="badge badge-muted">${d.usuario_setor || '—'}</span></td>
-          <td>${acaoBadge[d.acao] || `<span class="badge badge-muted">${d.acao}</span>`}</td>
+          <td><span class="badge badge-muted">${esc(d.usuario_setor || '—')}</span></td>
+          <td>${Object.prototype.hasOwnProperty.call(acaoBadge, d.acao) ? acaoBadge[d.acao] : `<span class="badge badge-muted">${esc(d.acao)}</span>`}</td>
           <td>
             <div>${dataFmt}</div>
             <div style="font-size:11px;color:var(--text-muted);">${horaFmt}</div>

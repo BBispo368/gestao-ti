@@ -1,53 +1,768 @@
 rules_version = '2';
 
+// =====================================================================
+//  Regras do Firestore — Inventário TI (arquitetura v2)
+//  Contrato: ARQUITETURA_V2.md. Plano Spark: cada get()/exists() conta como
+//  leitura. Por isso, em toda condição, os caminhos que não custam leitura
+//  (dono do documento, validação de campos) vêm antes dos que custam
+//  (perfil do painel, dispositivo aprovado) e legado() vem sempre por último.
+//  Leituras repetidas do mesmo documento numa mesma requisição são cobradas
+//  uma vez só (exists() + get() do mesmo perfil = 1 leitura).
+// =====================================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper: Verifica se a requisição tem os campos básicos
-    function hasFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
+    // -----------------------------------------------------------------
+    // Identidade de quem chama
+    // -----------------------------------------------------------------
+    function logado() {
+      return request.auth != null;
     }
 
-    // Regras para Equipamentos
+    function provedor() {
+      return request.auth.token.firebase.sign_in_provider;
+    }
+
+    // Conta do painel web: e-mail/senha. Anônimo, custom etc. NUNCA são painel.
+    function contaPainel() {
+      return logado() && provedor() == 'password';
+    }
+
+    // Conta de dispositivo (quiosque/agente): sempre anônima (§1).
+    function contaDispositivo() {
+      return logado() && provedor() == 'anonymous';
+    }
+
+    // E-mail do token em minúsculas ('' se não houver)
+    function emailToken() {
+      return request.auth.token.get('email', '').lower();
+    }
+
+    // -----------------------------------------------------------------
+    // Perfil do painel (usuarios/{uid})
+    // -----------------------------------------------------------------
+    function perfilPath() {
+      return /databases/$(database)/documents/usuarios/$(request.auth.uid);
+    }
+
+    // Só contas de painel consultam o perfil (anônimo não gasta leitura aqui)
+    function temPerfil() {
+      return contaPainel() && exists(perfilPath());
+    }
+
+    function perfil() {
+      return get(perfilPath()).data;
+    }
+
+    // Admin principal reconhecido pelo e-mail (mesmo ADMIN_EMAIL de js/auth.js).
+    // Exige e-mail VERIFICADO: sem isso, qualquer um que crie uma conta
+    // e-mail/senha com esse endereço (antes da conta real existir) vira admin.
+    function emailAdmin() {
+      return contaPainel() &&
+        request.auth.token.get('email_verified', false) == true &&
+        emailToken() == 't.i@bombasdieselbomdespacho.com.br';
+    }
+
+    // Perfil liberado na v2 (A2-01/A2-06). Exige, todos EXPLÍCITOS:
+    //  - isActive == true (ausente = inativo, falha fechada);
+    //  - liberado_v2 == true: marca gravada só pelo admin (usuarios.js / conferência
+    //    manual da MIGRACAO_CHECKLIST.md). Perfis de auto-cadastro das regras antigas
+    //    (que nasciam com isActive:true) ficam de fora até a TI conferir um a um;
+    //  - emailLower do perfil == e-mail do token (minúsculo): o perfil vale só para a
+    //    conta cujo e-mail o admin cadastrou (UID trocado/reaproveitado não herda acesso).
+    // Mesmo get() do perfil em todas as chamadas: 1 leitura por requisição.
+    // Avaliação enxuta (o Firestore limita a 1000 expressões por requisição): o perfil e o
+    // e-mail são calculados UMA vez e passados às funções puras abaixo.
+    function perfilOk(p, e) {
+      return e != '' &&
+        p.get('isActive', false) == true &&
+        p.get('liberado_v2', false) == true &&
+        p.get('emailLower', '') == e;
+    }
+
+    function liberado() {
+      return temPerfil() && perfilOk(perfil(), emailToken());
+    }
+
+    // Admin: e-mail principal (verificado), ou perfil liberado com role 'admin'
+    function isAdmin() {
+      return emailAdmin() || (temPerfil() && adminCom(perfil(), emailToken()));
+    }
+
+    function adminCom(p, e) {
+      return perfilOk(p, e) && p.get('role', 'user') == 'admin';
+    }
+
+    // Usuário do painel ativo = admin principal ou perfil liberado (admin por role já é liberado)
+    function ativo() {
+      return emailAdmin() || liberado();
+    }
+
+    // Permissão explícita (canMove / canEditAssets). Ausente = sem permissão. Admin tem todas.
+    function pode(perm) {
+      return emailAdmin() || (temPerfil() && podeCom(perfil(), emailToken(), perm, perm));
+    }
+
+    // Qualquer uma de duas permissões (ex.: movimentação = canMove OU canEditAssets)
+    function podeUma(perm1, perm2) {
+      return emailAdmin() || (temPerfil() && podeCom(perfil(), emailToken(), perm1, perm2));
+    }
+
+    function podeCom(p, e, perm1, perm2) {
+      return perfilOk(p, e) && (
+        p.get('role', 'user') == 'admin' ||
+        p.get(perm1, false) == true ||
+        p.get(perm2, false) == true);
+    }
+
+    // -----------------------------------------------------------------
+    // Dispositivos (conta anônima de cada máquina)
+    // -----------------------------------------------------------------
+    function dispositivoPath(uid) {
+      return /databases/$(database)/documents/dispositivos/$(uid);
+    }
+
+    function meuDispositivo() {
+      return get(dispositivoPath(request.auth.uid)).data;
+    }
+
+    // Dispositivo que chama está aprovado pela TI (1 leitura)
+    function dispositivoAprovado() {
+      return contaDispositivo() &&
+        exists(dispositivoPath(request.auth.uid)) &&
+        meuDispositivo().get('status_aprovacao', '') == 'aprovado';
+    }
+
+    // -----------------------------------------------------------------
+    // Modo legado (transição). exists() antes do get(): sem o documento
+    // configuracoes/seguranca o modo legado fica DESLIGADO (falha fechada).
+    // -----------------------------------------------------------------
+    function segurancaPath() {
+      return /databases/$(database)/documents/configuracoes/seguranca;
+    }
+
+    function legado() {
+      return exists(segurancaPath()) &&
+        get(segurancaPath()).data.get('modo_legado', false) == true;
+    }
+
+    // -----------------------------------------------------------------
+    // Validadores genéricos
+    // -----------------------------------------------------------------
+    // Campos alterados (incluídos, modificados ou removidos) nesta escrita
+    function alterados() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // Campo opcional: se existir, string com até `max` caracteres
+    function textoOk(d, campo, max) {
+      return !(campo in d) || (d[campo] is string && d[campo].size() <= max);
+    }
+
+    function timestampOk(d, campo) {
+      return !(campo in d) || d[campo] is timestamp;
+    }
+
+    function numeroOk(d, campo) {
+      return !(campo in d) || d[campo] is number;
+    }
+
+    function boolOk(d, campo) {
+      return !(campo in d) || d[campo] is bool;
+    }
+
+    // IDs simples (sem aspas/HTML/barras) para documentos criados fora do painel
+    function idSeguro(id) {
+      return id.matches('^[A-Za-z0-9_-]{1,64}$');
+    }
+
+    // =================================================================
+    //  USUÁRIOS DO PAINEL (js/auth.js e js/usuarios.js)
+    // =================================================================
+
+    // Campos que o próprio usuário pode alterar (dados de login de auth.js).
+    // NÃO inclui email/emailLower nem liberado_v2/isActive/role/permissões: só o admin grava.
+    function camposPerfilProprio() {
+      return ['uid', 'displayName', 'lastSignIn', 'updatedAt'];
+    }
+
+    // Datas do perfil: timestamp ou null (usuarios.js grava lastSignIn:null)
+    function tsOuNulo(d, campo) {
+      return !(campo in d) || d[campo] == null || d[campo] is timestamp;
+    }
+
+    // Tipos dos campos do perfil gravados pelo admin (sem restringir quais campos)
+    function tiposPerfilAdminOk(d) {
+      return tsOuNulo(d, 'createdAt') && tsOuNulo(d, 'updatedAt') && tsOuNulo(d, 'lastSignIn') &&
+        (!('role' in d) || d.role in ['user', 'admin']) &&
+        boolOk(d, 'isActive') && boolOk(d, 'liberado_v2') &&
+        boolOk(d, 'canMove') && boolOk(d, 'canEditAssets') &&
+        textoOk(d, 'displayName', 120) && textoOk(d, 'email', 254) && textoOk(d, 'emailLower', 254);
+    }
+
+    // Mesmos tipos, mas só nos campos alterados (perfis antigos podem ter lixo
+    // em campos que o admin não está mexendo)
+    function tiposPerfilAdminMudadosOk(d, mudou) {
+      return (!mudou.hasAny(['createdAt']) || tsOuNulo(d, 'createdAt')) &&
+        (!mudou.hasAny(['updatedAt']) || tsOuNulo(d, 'updatedAt')) &&
+        (!mudou.hasAny(['lastSignIn']) || tsOuNulo(d, 'lastSignIn')) &&
+        (!mudou.hasAny(['role']) || !('role' in d) || d.role in ['user', 'admin']) &&
+        (!mudou.hasAny(['isActive']) || boolOk(d, 'isActive')) &&
+        (!mudou.hasAny(['liberado_v2']) || boolOk(d, 'liberado_v2')) &&
+        (!mudou.hasAny(['canMove']) || boolOk(d, 'canMove')) &&
+        (!mudou.hasAny(['canEditAssets']) || boolOk(d, 'canEditAssets')) &&
+        (!mudou.hasAny(['displayName']) || textoOk(d, 'displayName', 120)) &&
+        (!mudou.hasAny(['email']) || textoOk(d, 'email', 254)) &&
+        (!mudou.hasAny(['emailLower']) || textoOk(d, 'emailLower', 254));
+    }
+
+    // Não há auto-cadastro: o perfil é criado só pelo admin (usuarios.js, pelo UID)
+    // ou pelo admin principal no 1º login (auth.js, via emailAdmin()).
+
+    // Atualização pelo próprio usuário: só dados de login, nunca
+    // role / isActive / liberado_v2 / canMove / canEditAssets / email / emailLower. Valida só o que mudou.
+    function updatePerfilProprioValido() {
+      let d = request.resource.data;
+      let mudou = alterados();
+      return mudou.hasOnly(camposPerfilProprio()) &&
+        (!mudou.hasAny(['uid']) || d.uid == request.auth.uid) &&
+        (!mudou.hasAny(['displayName']) || (d.displayName is string && d.displayName.size() <= 120)) &&
+        (!mudou.hasAny(['lastSignIn']) || d.lastSignIn == null || d.lastSignIn is timestamp) &&
+        (!mudou.hasAny(['updatedAt']) || d.updatedAt == null || d.updatedAt is timestamp);
+    }
+
+    match /usuarios/{docId} {
+      // Anônimo não lê nada. Conta de painel lê só usuarios/{próprio uid}; admin lê todos.
+      // (Não existe mais o caminho "pelo e-mail": o perfil é sempre usuarios/{uid}.)
+      allow get: if contaPainel() && (docId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+
+      // Só admin cria (usuarios.js pelo UID; admin principal no 1º login).
+      allow create: if isAdmin() && tiposPerfilAdminOk(request.resource.data);
+
+      // Próprio usuário: só dados de login no próprio doc (sem leitura extra); admin altera tudo.
+      allow update: if (contaPainel() && docId == request.auth.uid && updatePerfilProprioValido()) ||
+        (isAdmin() && tiposPerfilAdminMudadosOk(request.resource.data, alterados()));
+
+      allow delete: if isAdmin();
+    }
+
+    // =================================================================
+    //  DISPOSITIVOS (§2) — dispositivos/{uid}, uid = conta anônima
+    // =================================================================
+
+    // Campos que o próprio dispositivo atualiza (heartbeat/telemetria)
+    function camposDispositivoUpdate() {
+      return ['tipo', 'hostname', 'mac_address', 'sistema', 'versao_quiosque', 'versao_agente',
+              'ultimo_contato', 'ip_local', 'usuario_windows', 'disco_livre_gb', 'disco_total_gb',
+              'ram_livre_mb', 'ram_total_mb', 'uptime_horas', 'bateria_pct', 'diagnostico_ativo',
+              'diagnostico_processos', 'rustdesk_id', 'remoto_bloqueado', 'localizacao_disponivel'];
+    }
+
+    // No create: os mesmos + criado_em + status_aprovacao (que precisa ser 'pendente')
+    // + codigo (A2-05; só no create: ninguém altera depois, não está em nenhuma outra lista)
+    function camposDispositivoCreate() {
+      return ['tipo', 'hostname', 'mac_address', 'sistema', 'versao_quiosque', 'versao_agente',
+              'ultimo_contato', 'ip_local', 'usuario_windows', 'disco_livre_gb', 'disco_total_gb',
+              'ram_livre_mb', 'ram_total_mb', 'uptime_horas', 'bateria_pct', 'diagnostico_ativo',
+              'diagnostico_processos', 'rustdesk_id', 'remoto_bloqueado', 'localizacao_disponivel',
+              'criado_em', 'status_aprovacao', 'codigo'];
+    }
+
+    // Código do dispositivo (A2-05) = 6 primeiros caracteres do uid em maiúsculas (o mesmo
+    // que o quiosque mostra: LogicaQuiosque.CodigoDe). Obrigatório no create. O formato é
+    // conferido ANTES de virar regex (só [A-Z0-9]{6}: sem injeção de '.*').
+    function codigoDispositivoOk(d) {
+      return d.get('codigo', null) is string &&
+        d.codigo.matches('^[A-Z0-9]{6}$') &&
+        request.auth.uid.upper().matches(d.codigo + '.*');
+    }
+
+    // Campos só da TI (admin / canEditAssets)
+    function camposTI() {
+      return ['status_aprovacao', 'equipamento_id', 'aprovado_por', 'aprovado_em', 'observacoes'];
+    }
+
+    // Item i da lista de processos (as regras não têm laço: checa 0..9 um a um)
+    function processoOk(l, i) {
+      return l.size() <= i || (l[i] is string && l[i].size() <= 60);
+    }
+
+    function processosOk(d) {
+      return !('diagnostico_processos' in d) || (
+        d.diagnostico_processos is list &&
+        d.diagnostico_processos.size() <= 10 &&
+        processoOk(d.diagnostico_processos, 0) && processoOk(d.diagnostico_processos, 1) &&
+        processoOk(d.diagnostico_processos, 2) && processoOk(d.diagnostico_processos, 3) &&
+        processoOk(d.diagnostico_processos, 4) && processoOk(d.diagnostico_processos, 5) &&
+        processoOk(d.diagnostico_processos, 6) && processoOk(d.diagnostico_processos, 7) &&
+        processoOk(d.diagnostico_processos, 8) && processoOk(d.diagnostico_processos, 9)
+      );
+    }
+
+    // Tipos e tamanhos dos campos do dispositivo (todos opcionais)
+    function dadosDispositivoValidos(d) {
+      return (!('tipo' in d) || d.tipo in ['notebook', 'desktop']) &&
+        textoOk(d, 'hostname', 80) &&
+        textoOk(d, 'mac_address', 64) &&
+        textoOk(d, 'sistema', 120) &&
+        textoOk(d, 'versao_quiosque', 20) &&
+        textoOk(d, 'versao_agente', 20) &&
+        textoOk(d, 'ip_local', 64) &&
+        textoOk(d, 'usuario_windows', 100) &&
+        textoOk(d, 'rustdesk_id', 32) &&
+        timestampOk(d, 'ultimo_contato') &&
+        timestampOk(d, 'criado_em') &&
+        numeroOk(d, 'disco_livre_gb') &&
+        numeroOk(d, 'disco_total_gb') &&
+        numeroOk(d, 'ram_livre_mb') &&
+        numeroOk(d, 'ram_total_mb') &&
+        numeroOk(d, 'uptime_horas') &&
+        (!('bateria_pct' in d) ||
+          (d.bateria_pct is number && d.bateria_pct >= -1 && d.bateria_pct <= 100)) &&
+        boolOk(d, 'diagnostico_ativo') &&
+        boolOk(d, 'remoto_bloqueado') &&
+        boolOk(d, 'localizacao_disponivel') &&
+        processosOk(d);
+    }
+
+    // Campos da TI. status_aprovacao é obrigatório.
+    //  - Não volta para 'pendente' a partir de aprovado/revogado (A2-13).
+    //  - aprovado exige equipamento_id com id simples E, depois da escrita (mesmo batch),
+    //    equipamentos/{equipamento_id}.device_uid == este dispositivo (getAfter: 1 leitura,
+    //    por último). Assim não existe "aprovado" apontando para equipamento de outro/livre.
+    function dadosTIValidos(d, uid) {
+      return d.get('status_aprovacao', '') in ['pendente', 'aprovado', 'revogado'] &&
+        !(d.status_aprovacao == 'pendente' && resource.data.get('status_aprovacao', '') != 'pendente') &&
+        textoOk(d, 'equipamento_id', 64) &&
+        textoOk(d, 'aprovado_por', 120) &&
+        timestampOk(d, 'aprovado_em') &&
+        textoOk(d, 'observacoes', 500) &&
+        (d.status_aprovacao != 'aprovado' || (
+          d.get('equipamento_id', '') is string &&
+          idSeguro(d.get('equipamento_id', '')) &&
+          getAfter(/databases/$(database)/documents/equipamentos/$(d.equipamento_id))
+            .data.get('device_uid', '') == uid
+        ));
+    }
+
+    // Localização: exatamente os 5 campos, com faixas válidas
+    function localizacaoValida() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['lat', 'lon', 'precisao_m', 'fonte', 'quando']) &&
+        d.keys().hasAll(['lat', 'lon', 'precisao_m', 'fonte', 'quando']) &&
+        d.lat is number && d.lat >= -90 && d.lat <= 90 &&
+        d.lon is number && d.lon >= -180 && d.lon <= 180 &&
+        d.precisao_m is number && d.precisao_m >= 0 &&
+        d.fonte in ['gps', 'windows'] &&
+        d.quando is timestamp &&
+        d.quando <= request.time + duration.value(5, 'm');
+    }
+
+    // Frequência de escrita do dispositivo no próprio doc (cota Spark, A2-03): todo
+    // update carimba ultimo_contato com a hora do servidor (REQUEST_TIME) e só é aceito
+    // se o anterior for mais antigo que o intervalo do status ATUAL (resource.data,
+    // sem leitura extra):
+    //   aprovado → 60 s; pendente → 6 h; revogado (ou sem status) → nenhuma escrita.
+    // Sem ultimo_contato anterior: a 1ª escrita passa (aprovado/pendente).
+    function heartbeatNoRitmo() {
+      let d = request.resource.data;
+      let st = resource.data.get('status_aprovacao', '');
+      let anterior = resource.data.get('ultimo_contato', null);
+      return d.get('ultimo_contato', null) == request.time &&
+        st in ['aprovado', 'pendente'] &&
+        (anterior == null ||
+          (st == 'aprovado' && request.time > anterior + duration.value(60, 's')) ||
+          (st == 'pendente' && request.time > anterior + duration.value(6, 'h')));
+    }
+
+    match /dispositivos/{uid} {
+      // Leitura: o próprio dispositivo (sem custo) ou painel com canMove/canEditAssets
+      // (telemetria, usuário do Windows, IP e RustDesk ID não são para todo usuário ativo).
+      allow get: if (logado() && request.auth.uid == uid) || podeUma('canMove', 'canEditAssets');
+      allow list: if podeUma('canMove', 'canEditAssets');
+
+      // Registro: só a própria conta anônima, id == uid, nasce 'pendente',
+      // só campos do dispositivo (nenhum campo da TI além do status pendente).
+      // ultimo_contato e criado_em = hora do servidor (REQUEST_TIME).
+      allow create: if contaDispositivo() &&
+        uid == request.auth.uid &&
+        request.resource.data.keys().hasOnly(camposDispositivoCreate()) &&
+        request.resource.data.get('status_aprovacao', '') == 'pendente' &&
+        request.resource.data.get('ultimo_contato', null) == request.time &&
+        request.resource.data.get('criado_em', null) == request.time &&
+        codigoDispositivoOk(request.resource.data) &&
+        dadosDispositivoValidos(request.resource.data);
+
+      // Dispositivo: só os próprios campos de telemetria (nunca status_aprovacao,
+      // equipamento_id, aprovado_*, observacoes, criado_em, codigo), no ritmo de
+      // heartbeatNoRitmo() (aprovado 60 s / pendente 6 h / revogado nunca). Sem leitura extra.
+      // TI (canEditAssets): só os campos da TI (aprovar/revogar/vincular), dadosTIValidos().
+      allow update: if (contaDispositivo() &&
+          uid == request.auth.uid &&
+          alterados().hasOnly(camposDispositivoUpdate()) &&
+          heartbeatNoRitmo() &&
+          dadosDispositivoValidos(request.resource.data)) ||
+        (alterados().hasOnly(camposTI()) &&
+          pode('canEditAssets') &&
+          dadosTIValidos(request.resource.data, uid));
+
+      allow delete: if isAdmin();
+
+      // ---------------------------------------------------------------
+      // Localização (dado sensível — LGPD)
+      // ---------------------------------------------------------------
+      match /localizacoes/{locId} {
+        // SOMENTE admin ou canEditAssets. Usuário só ativo() não lê.
+        allow read: if pode('canEditAssets');
+
+        // Só o próprio dispositivo APROVADO grava (1 leitura).
+        // Histórico: create apenas. 'atual': create + update (sobrescrita).
+        allow create: if contaDispositivo() &&
+          request.auth.uid == uid &&
+          idSeguro(locId) &&
+          localizacaoValida() &&
+          dispositivoAprovado();
+
+        allow update: if locId == 'atual' &&
+          contaDispositivo() &&
+          request.auth.uid == uid &&
+          localizacaoValida() &&
+          dispositivoAprovado();
+
+        // Dispositivo nunca apaga. Admin pode apagar (atendimento a pedido LGPD).
+        allow delete: if isAdmin();
+      }
+    }
+
+    // =================================================================
+    //  EQUIPAMENTOS
+    // =================================================================
+
+    // Campos de uso (login/logoff). NÃO inclui 'nome' nem 'device_uid'.
+    function camposUso() {
+      return ['status', 'usuario_atual', 'setor_atual', 'data_ultima_ativacao',
+              'mac_address', 'data_atualizacao'];
+    }
+
+    // Campos que o cliente LEGADO (Python sem login) altera — inclui 'nome'
+    // porque o login_screen.py antigo envia 'nome' no updateMask.
+    function camposDoClienteLegado() {
+      return ['status', 'usuario_atual', 'setor_atual', 'data_ultima_ativacao',
+              'mac_address', 'nome', 'data_atualizacao'];
+    }
+
+    // Valida os campos de uso que mudaram (os não alterados não são revalidados)
+    function valoresUsoOk(d, mudou) {
+      return (!mudou.hasAny(['status']) || d.status in ['Em Uso', 'Em Estoque']) &&
+        (!mudou.hasAny(['mac_address']) || (d.mac_address is string && d.mac_address.size() <= 64)) &&
+        (!mudou.hasAny(['usuario_atual']) || (d.usuario_atual is string && d.usuario_atual.size() <= 100)) &&
+        (!mudou.hasAny(['setor_atual']) || (d.setor_atual is string && d.setor_atual.size() <= 100)) &&
+        (!mudou.hasAny(['data_ultima_ativacao']) || d.data_ultima_ativacao is timestamp) &&
+        (!mudou.hasAny(['data_atualizacao']) || d.data_atualizacao is timestamp);
+    }
+
+    // Atualização de uso (dispositivo dono e painel canMove): nunca 'nome'
+    function updateUsoValido() {
+      let mudou = alterados();
+      return mudou.hasOnly(camposUso()) && valoresUsoOk(request.resource.data, mudou);
+    }
+
+    // Atualização legada (validação de antes da v2)
+    function updateLegadoValido() {
+      let d = request.resource.data;
+      let mudou = alterados();
+      return mudou.hasOnly(camposDoClienteLegado()) &&
+        valoresUsoOk(d, mudou) &&
+        (!mudou.hasAny(['nome']) || (d.nome is string && d.nome.size() <= 120));
+    }
+
+    // Auto-cadastro legado (validação de antes da v2): sem device_uid
+    function createLegadoValido(equipId) {
+      let d = request.resource.data;
+      return idSeguro(equipId) &&
+        d.keys().hasAll(['mac_address', 'status', 'nome']) &&
+        d.keys().hasOnly(['nome', 'marca', 'mac_address', 'nome_pc', 'status', 'data_cadastro']) &&
+        d.status in ['Em Uso', 'Em Estoque'] &&
+        textoOk(d, 'nome', 120) &&
+        textoOk(d, 'marca', 60) &&
+        textoOk(d, 'nome_pc', 80) &&
+        textoOk(d, 'mac_address', 64) &&
+        timestampOk(d, 'data_cadastro');
+    }
+
+    // O equipamento está vinculado ao dispositivo que chama (device_uid só a TI grava)
+    function equipamentoDoDispositivo() {
+      return contaDispositivo() && resource.data.get('device_uid', '') == request.auth.uid;
+    }
+
     match /equipamentos/{equipId} {
-      // Permite leitura para o Painel Web e para o Script Python (verificar MAC)
-      allow read: if true; 
-      
-      // Permite criação (Auto-cadastro do Script Python)
-      allow create: if hasFields(['mac_address', 'status', 'nome']);
-      
-      // Permite atualização de status e dados (Script Python e Admin)
-      allow update: if true;
+      // Dispositivo dono (sem custo) → painel ativo → legado (sem login)
+      allow read: if equipamentoDoDispositivo() || ativo() || legado();
 
-      // Apenas o Admin deve deletar (nesta fase, permitimos, mas com cautela)
-      allow delete: if true; 
+      // Painel com canEditAssets cria (inclusive no aprovar, com device_uid).
+      // Cliente legado: auto-cadastro restrito, só com modo legado ligado.
+      allow create: if (pode('canEditAssets') && textoOk(request.resource.data, 'device_uid', 128)) ||
+        (createLegadoValido(equipId) && legado());
+
+      // 1) dispositivo dono E aprovado E vinculado a ESTE equipamento (equipamento_id
+      //    do próprio doc do dispositivo, mesmo get(): sem custo extra): só campos de
+      //    uso, validados (NUNCA nome/device_uid). A checagem de aprovado + vínculo faz
+      //    a revogação/troca de vínculo valer mesmo se um device_uid ficar para trás.
+      // 2) painel canEditAssets: qualquer campo (device_uid validado)
+      // 3) painel canMove: só campos de uso (iniciar/finalizar uso)
+      // 4) cliente legado sem login: validação antiga, só com modo legado
+      allow update: if (equipamentoDoDispositivo() && updateUsoValido() && dispositivoAprovado() &&
+          meuDispositivo().get('equipamento_id', '') == equipId) ||
+        (pode('canEditAssets') && textoOk(request.resource.data, 'device_uid', 128)) ||
+        (updateUsoValido() && pode('canMove')) ||
+        (updateLegadoValido() && legado());
+
+      allow delete: if pode('canEditAssets');
     }
 
-    // Regras para Movimentações (Logs)
+    // =================================================================
+    //  MOVIMENTAÇÕES (logs)
+    // =================================================================
+
+    // Campos de uma movimentação "clássica" (painel e clientes legados)
+    function camposMovBase() {
+      return ['equipamento_id', 'equipamento_nome', 'usuario_nome', 'usuario_setor', 'nome_pc',
+              'mac_address', 'acao', 'timestamp', 'origem', 'observacoes'];
+    }
+
+    // Base + identificação do dispositivo
+    function camposMovDispositivo() {
+      return ['equipamento_id', 'equipamento_nome', 'usuario_nome', 'usuario_setor', 'nome_pc',
+              'mac_address', 'acao', 'timestamp', 'origem', 'observacoes',
+              'dispositivo_uid', 'registrado_em'];
+    }
+
+    // Validação de antes da v2 (tamanhos/tipos, ≤16 campos)
+    function movBaseValida(d) {
+      return d.keys().hasAll(['equipamento_id', 'acao', 'timestamp']) &&
+        d.keys().size() <= 16 &&
+        d.timestamp is timestamp &&
+        textoOk(d, 'acao', 40) &&
+        textoOk(d, 'equipamento_id', 64) &&
+        textoOk(d, 'equipamento_nome', 120) &&
+        textoOk(d, 'usuario_nome', 100) &&
+        textoOk(d, 'usuario_setor', 100) &&
+        textoOk(d, 'nome_pc', 80) &&
+        textoOk(d, 'mac_address', 64) &&
+        textoOk(d, 'origem', 40) &&
+        textoOk(d, 'observacoes', 500);
+    }
+
+    // Painel: só os campos que os JS gravam e timestamp = serverTimestamp()
+    // (todos os addDoc de movimentacoes no painel usam serverTimestamp()).
+    function movPainelValida(d) {
+      return movBaseValida(d) &&
+        d.keys().hasOnly(camposMovBase()) &&
+        d.timestamp == request.time;
+    }
+
+    // Valores de 'origem' do quiosque/agente v2 (desktop/)
+    function origensDispositivo() {
+      return ['quiosque_v2', 'auto_logoff_on_login', 'agente_v2'];
+    }
+
+    // Dispositivo aprovado (§2). A leitura do dispositivo fica por último.
+    function movDispositivoValida(d) {
+      return contaDispositivo() &&
+        movBaseValida(d) &&
+        d.keys().hasOnly(camposMovDispositivo()) &&
+        d.keys().hasAll(['dispositivo_uid', 'registrado_em']) &&
+        d.dispositivo_uid == request.auth.uid &&
+        d.acao in ['login', 'logoff', 'login_offline', 'bypass', 'auto_logoff'] &&
+        d.get('origem', '') in origensDispositivo() &&
+        d.registrado_em == request.time &&
+        d.timestamp <= request.time + duration.value(5, 'm') &&
+        d.equipamento_id.size() > 0 &&
+        dispositivoAprovado() &&
+        meuDispositivo().get('equipamento_id', '') == d.equipamento_id;
+    }
+
+    // Origens que o cliente legado (sem login) NÃO pode usar (A2-08): as do quiosque/
+    // agente v2 e a do painel. 'auto_logoff_on_login' fica de fora de propósito:
+    // python/login_screen.py também a envia. Origens do Python: script_desktop,
+    // script_offline, script_lite_win7, android_app, auto_logoff_on_login.
+    function origensReservadas() {
+      return ['quiosque_v2', 'agente_v2', 'painel_web'];
+    }
+
+    // Ações que só o painel grava (dispositivos.js)
+    function acoesReservadas() {
+      return ['dispositivo_aprovado', 'dispositivo_revogado'];
+    }
+
+    // Legado: só os campos clássicos (os que python/login_screen.py, main.py e
+    // android_login.py enviam estão todos em camposMovBase()), sem se passar por
+    // dispositivo autenticado/painel e sem timestamp no futuro (fixaria o topo do dashboard).
+    function movLegadaValida(d) {
+      return movBaseValida(d) &&
+        d.keys().hasOnly(camposMovBase()) &&
+        !(d.get('origem', '') in origensReservadas()) &&
+        !(d.get('acao', '') in acoesReservadas()) &&
+        d.timestamp <= request.time + duration.value(5, 'm');
+    }
+
     match /movimentacoes/{movId} {
-      // Painel Admin lê, Script Python escreve
-      allow read: if true;
-      allow create: if hasFields(['equipamento_id', 'acao', 'timestamp']);
-      allow update, delete: if false; // Logs são imutáveis, nunca devem ser editados ou apagados
+      // Painel lê tudo. O dispositivo só pode conferir (get por id) uma movimentação
+      // que ele mesmo criou: usado no reenvio da fila para saber se o item já foi gravado
+      // (sem custo de leitura extra: compara só resource.data). Não pode listar.
+      allow read: if ativo();
+      allow get: if contaDispositivo() &&
+        resource.data.get('dispositivo_uid', '') == request.auth.uid;
+
+      // Ordem: dispositivo (1 leitura) → painel (1 leitura) → legado (1 leitura).
+      // Para quem não é dispositivo/painel os dois primeiros não leem nada.
+      allow create: if idSeguro(movId) && (
+        movDispositivoValida(request.resource.data) ||
+        (movPainelValida(request.resource.data) && podeUma('canMove', 'canEditAssets')) ||
+        (movLegadaValida(request.resource.data) && legado())
+      );
+
+      // Mesclar equipamentos (equipamentos.js): só equipamento_id e observacoes.
+      // observacoes até 2000 porque a mescla acrescenta texto ao que já existe.
+      allow update: if alterados().hasOnly(['equipamento_id', 'observacoes']) &&
+        textoOk(request.resource.data, 'equipamento_id', 64) &&
+        textoOk(request.resource.data, 'observacoes', 2000) &&
+        pode('canEditAssets');
+
+      allow delete: if false; // logs são imutáveis
     }
 
-    // Regras para Manutenções
+    // =================================================================
+    //  MANUTENÇÕES: só painel web, perfil ativo
+    // =================================================================
     match /manutencoes/{manId} {
-      allow read, write: if true;
+      allow read: if ativo();
+      allow write: if pode('canEditAssets');
     }
 
-    // Regras para Periféricos
+    // =================================================================
+    //  PERIFÉRICOS: só painel web, perfil ativo
+    // =================================================================
+    // Valores do ramo canMove (status = lista de perifericos.html)
+    function usoPerifericoOk(d, mudou) {
+      return (!mudou.hasAny(['status']) || d.status in ['Em Uso', 'Em Estoque', 'Em Manutenção']) &&
+        (!mudou.hasAny(['usuario_atual']) || (d.usuario_atual is string && d.usuario_atual.size() <= 100)) &&
+        (!mudou.hasAny(['setor_atual']) || (d.setor_atual is string && d.setor_atual.size() <= 100)) &&
+        (!mudou.hasAny(['seguir_status_equipamento']) || d.seguir_status_equipamento is bool) &&
+        (!mudou.hasAny(['data_ultima_ativacao']) || d.data_ultima_ativacao is timestamp) &&
+        (!mudou.hasAny(['data_atualizacao']) || d.data_atualizacao is timestamp);
+    }
+
+    function updateUsoPerifericoValido() {
+      let mudou = alterados();
+      return mudou.hasOnly(['status', 'usuario_atual', 'setor_atual', 'seguir_status_equipamento',
+                            'data_ultima_ativacao', 'data_atualizacao']) &&
+        usoPerifericoOk(request.resource.data, mudou);
+    }
+
     match /perifericos/{periId} {
-      allow read, write: if true;
-    }
-    
-    // Regras para Configurações (Versão do Desktop)
-    match /configuracoes/{configId} {
-      allow read: if true;
-      allow write: if false; // Apenas via console ou admin
+      allow read: if ativo();
+      allow create, delete: if pode('canEditAssets');
+
+      // Iniciar/finalizar uso só exige canMove (valores validados; sem leitura extra)
+      allow update: if pode('canEditAssets') || (updateUsoPerifericoValido() && pode('canMove'));
     }
 
-    // Bloqueia qualquer outra coleção não especificada
+    // =================================================================
+    //  CONFIGURAÇÕES
+    // =================================================================
+
+    // seguranca: {modo_legado: bool} (+ campos de auditoria opcionais do painel)
+    function segurancaValida() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['modo_legado', 'atualizado_em', 'atualizado_por']) &&
+        d.modo_legado is bool &&
+        timestampOk(d, 'atualizado_em') &&
+        textoOk(d, 'atualizado_por', 120);
+    }
+
+    // agente: processos (lista ≤50), bloqueio de remoto (bool), heartbeat ≥ 5 min
+    function agenteValido() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['processos_diagnostico', 'bloquear_remoto_em_diagnostico',
+                               'intervalo_heartbeat_min']) &&
+        (!('processos_diagnostico' in d) ||
+          (d.processos_diagnostico is list && d.processos_diagnostico.size() <= 50)) &&
+        boolOk(d, 'bloquear_remoto_em_diagnostico') &&
+        (!('intervalo_heartbeat_min' in d) ||
+          (d.intervalo_heartbeat_min is number && d.intervalo_heartbeat_min >= 5));
+    }
+
+    match /configuracoes/{configId} {
+      // Só get por id (sem listar a coleção).
+      // versao_* (versao_desktop, versao_lite, versao_quiosque, versao_agente): públicos.
+      // seguranca: só admin (A2-14; só dispositivos.js lê, no bloco do admin; legado()
+      // nas regras lê o doc sem depender desta permissão). agente: dispositivo ou painel ativo.
+      allow get: if configId.matches('^versao_[A-Za-z0-9_]{1,40}$') ||
+        (configId == 'seguranca' && isAdmin()) ||
+        (configId == 'agente' && (contaDispositivo() || ativo()));
+
+      // versao_*: escrita só pelo console (nenhuma regra libera).
+      // seguranca/agente: admin, com validação. Nunca apagar (apagar seguranca
+      // desliga o legado sem registro; use modo_legado:false).
+      allow create, update: if (configId == 'seguranca' && segurancaValida() && isAdmin()) ||
+        (configId == 'agente' && agenteValido() && isAdmin());
+    }
+
+    // =================================================================
+    //  CELULARES CORPORATIVOS (CPF/CNPJ de funcionários → LGPD)
+    //  Acesso só para contas do painel cujo UID está em autorizados/{uid}.
+    //  autorizados/ é gravada SOMENTE pelo Console do Firebase.
+    // =================================================================
+
+    // Conta do painel (e-mail/senha) E UID cadastrado em autorizados/ (1 leitura)
+    function autorizadoCelulares() {
+      return contaPainel() &&
+        exists(/databases/$(database)/documents/autorizados/$(request.auth.uid));
+    }
+
+    match /autorizados/{uid} {
+      // Cada um só confere o próprio cadastro; ninguém lista nem grava pelo site
+      allow get: if contaPainel() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // Formato mínimo de um celular (o dígito de Luhn é conferido no navegador)
+    function celularValido(d) {
+      return d.imei1 is string && d.imei1.matches('^[0-9]{15}$') &&
+        d.imei2 is string && (d.imei2 == '' || d.imei2.matches('^[0-9]{15}$')) &&
+        d.modelo is string && d.modelo.size() > 0 && d.modelo.size() <= 100 &&
+        d.numeroModelo is string && d.numeroModelo.size() > 0 && d.numeroModelo.size() <= 50 &&
+        d.status in ['em_uso', 'estoque', 'manutencao', 'baixado'] &&
+        d.observacoes is string && d.observacoes.size() <= 1000;
+    }
+
+    // celulares/{IMEI1}: o ID do documento é o próprio IMEI 1 (impede duplicado)
+    match /celulares/{imei} {
+      allow read: if autorizadoCelulares();
+      allow create: if request.resource.data.imei1 == imei &&
+        celularValido(request.resource.data) &&
+        autorizadoCelulares();
+      // Na edição o IMEI 1 não muda
+      allow update: if request.resource.data.imei1 == resource.data.imei1 &&
+        celularValido(request.resource.data) &&
+        autorizadoCelulares();
+      allow delete: if autorizadoCelulares();
+    }
+
+    // modelos_tac/{TAC}: 8 primeiros dígitos do IMEI → modelo
+    match /modelos_tac/{tac} {
+      allow read: if autorizadoCelulares();
+      allow create, update: if tac.matches('^[0-9]{8}$') &&
+        request.resource.data.modelo is string &&
+        request.resource.data.numeroModelo is string &&
+        autorizadoCelulares();
+      allow delete: if false;
+    }
+
+    // Bloqueia qualquer outra coleção/caminho não especificado
     match /{path=**} {
       allow read, write: if false;
     }

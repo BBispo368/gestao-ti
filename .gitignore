@@ -83,3 +83,10 @@ python/app_logo.png
 python/app_icon.ico
 favicon.ico
 offline_log.json
+
+# Dados locais dos clientes AcessoTI (nomes, MACs, fila offline)
+python/fila_offline.json
+python/device_config.json
+fila_offline.json
+device_config.json
+update_temp.bat

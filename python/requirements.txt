@@ -1,4 +1,6 @@
 customtkinter
 requests
 getmac
+wmi
+pyinstaller
 pywin32

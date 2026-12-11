@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <!-- viewport-fit=cover: usa a tela inteira em celulares com "notch" quando instalado como app -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Celulares — Inventário TI</title>
+  <meta name="description" content="Cadastro de celulares corporativos com leitor de código de barras." />
+
+  <!-- PWA: o manifest descreve o app (nome, ícone, cor) para "Adicionar à tela inicial" -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#111827" />
+  <link rel="apple-touch-icon" href="img/icon-192.png" />
+
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/mobile.css" />
+  <link rel="icon" type="image/png" href="img/icon-192.png">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- Menu lateral (igual às outras páginas, com o item Celulares ativo) -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">
+        <img src="./img/app_logo.png" alt="Inventário TI" class="logo-icon">
+        <span class="logo-text">Inventário TI</span>
+      </div>
+      <button class="sidebar-toggle" id="sidebarToggle"><i class="fa-solid fa-chevron-left" id="toggleIcon"></i></button>
+    </div>
+    <nav class="sidebar-nav">
+      <p class="nav-section-label">Visão Geral</p>
+      <ul>
+        <li class="nav-item"><a href="index.html"><i class="fa-solid fa-gauge-high"></i><span>Dashboard</span></a></li>
+      </ul>
+      <p class="nav-section-label">Gestão</p>
+      <ul>
+        <li class="nav-item"><a href="equipamentos.html"><i class="fa-solid fa-computer"></i><span>Equipamentos</span></a></li>
+        <li class="nav-item"><a href="perifericos.html"><i class="fa-solid fa-microchip"></i><span>Periféricos</span></a></li>
+        <li class="nav-item active"><a href="celulares.html"><i class="fa-solid fa-mobile-screen-button"></i><span>Celulares</span></a></li>
+        <li class="nav-item"><a href="movimentacoes.html"><i class="fa-solid fa-right-left"></i><span>Movimentações</span></a></li>
+        <li class="nav-item"><a href="manutencoes.html"><i class="fa-solid fa-screwdriver-wrench"></i><span>Manutenções</span></a></li>
+      </ul>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar">A</div>
+        <div class="user-details">
+          <div class="user-name">Administrador</div>
+          <div class="user-role">Painel Web</div>
+          <button class="edit-profile-link" onclick="openProfileModal()">Editar Perfil</button>
+        </div>
+        <button class="logout-btn" onclick="logout()" title="Sair do sistema">
+          <i class="fa-solid fa-right-from-bracket"></i>
+        </button>
+      </div>
+    </div>
+  </aside>
+  <!-- Fundo escuro atrás do menu quando ele abre no celular (toque fora fecha) -->
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+  <div class="main-wrapper">
+    <header class="top-header">
+      <div class="header-left">
+        <!-- Botão "hambúrguer": só aparece em telas pequenas (ver mobile.css) -->
+        <button class="header-btn btn-menu-mobile" id="btnMenuMobile" aria-label="Abrir menu">
+          <i class="fa-solid fa-bars"></i>
+        </button>
+        <p class="page-breadcrumb">Inventário TI / <span>Celulares</span></p>
+      </div>
+      <div class="header-right">
+        <button class="header-btn" title="Recarregar" id="refreshBtn"><i class="fa-solid fa-rotate-right"></i></button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Aviso de acesso: aparece se o usuário logou mas não está na lista de autorizados -->
+      <div class="alert-box danger" id="avisoAcesso" hidden>
+        <i class="fa-solid fa-lock"></i>
+        <div class="alert-body">
+          <strong>Acesso não autorizado a este módulo.</strong><br>
+          <span>Peça ao administrador para cadastrar este identificador (UID) na coleção <code>autorizados</code>:</span>
+          <div class="uid-box"><code id="uidUsuario"></code>
+            <button class="btn btn-secondary btn-sm" id="btnCopiarUid"><i class="fa-regular fa-copy"></i> Copiar</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="page-header">
+        <div class="page-header-left">
+          <h1>Celulares</h1>
+          <p id="subtitleCount">Carregando aparelhos...</p>
+        </div>
+        <div class="page-header-actions">
+          <button class="btn btn-primary btn-grande" id="btnNovoCelular">
+            <i class="fa-solid fa-plus"></i> Novo aparelho
+          </button>
+        </div>
+      </div>
+
+      <!-- Indicadores -->
+      <div class="kpi-grid kpi-compacto">
+        <div class="kpi-card accent"><div class="kpi-info"><div class="kpi-label">Total</div><div class="kpi-value" id="kTotal">—</div></div></div>
+        <div class="kpi-card success"><div class="kpi-info"><div class="kpi-label">Em uso</div><div class="kpi-value" id="kEmUso">—</div></div></div>
+        <div class="kpi-card info"><div class="kpi-info"><div class="kpi-label">Estoque</div><div class="kpi-value" id="kEstoque">—</div></div></div>
+        <div class="kpi-card warning"><div class="kpi-info"><div class="kpi-label">Manutenção</div><div class="kpi-value" id="kManutencao">—</div></div></div>
+      </div>
+
+      <!-- Busca e filtro -->
+      <div class="filtros-celular">
+        <div class="search-bar">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="search" id="campoBusca" placeholder="IMEI, modelo, patrimônio, linha..." />
+        </div>
+        <select class="form-control" id="filtroStatus">
+          <option value="">Todos os status</option>
+          <option value="em_uso">Em uso</option>
+          <option value="estoque">Estoque</option>
+          <option value="manutencao">Manutenção</option>
+          <option value="baixado">Baixado</option>
+        </select>
+      </div>
+
+      <!-- Lista em cartões (funciona bem no celular e no computador) -->
+      <div class="lista-celulares" id="listaCelulares">
+        <div class="empty-state"><i class="fa-solid fa-circle-notch fa-spin"></i><h3>Carregando...</h3></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- Botão flutuante para cadastrar rápido no celular (polegar alcança fácil) -->
+<button class="fab" id="fabNovo" aria-label="Novo aparelho"><i class="fa-solid fa-barcode"></i></button>
+
+<!-- ============ Formulário de cadastro/edição ============ -->
+<div class="modal-overlay form-tela-cheia" id="formOverlay">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title" id="formTitulo">Novo aparelho</h2>
+      <button class="modal-close" id="btnFecharForm" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <!-- novalidate: a validação é feita pelo nosso JavaScript, com mensagens em português -->
+    <form id="formCelular" novalidate autocomplete="off">
+      <p class="secao-form">Identificação (use a câmera <i class="fa-solid fa-camera"></i>)</p>
+
+      <div class="form-group">
+        <label class="form-label" for="fImei1">IMEI 1 *</label>
+        <div class="campo-com-leitor">
+          <input class="form-control" id="fImei1" inputmode="numeric" maxlength="20" placeholder="15 dígitos">
+          <button type="button" class="btn-ler" data-ler="fImei1" data-tipo="imei" data-titulo="Ler IMEI 1" aria-label="Ler IMEI 1 com a câmera"><i class="fa-solid fa-camera"></i></button>
+        </div>
+        <small class="dica-campo" id="dicaImei1"></small>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="fImei2">IMEI 2 <span class="opcional">(se for dual chip)</span></label>
+        <div class="campo-com-leitor">
+          <input class="form-control" id="fImei2" inputmode="numeric" maxlength="20" placeholder="15 dígitos">
+          <button type="button" class="btn-ler" data-ler="fImei2" data-tipo="imei" data-titulo="Ler IMEI 2" aria-label="Ler IMEI 2 com a câmera"><i class="fa-solid fa-camera"></i></button>
+        </div>
+        <small class="dica-campo" id="dicaImei2"></small>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="fSerie">Número de série</label>
+        <div class="campo-com-leitor">
+          <input class="form-control" id="fSerie" autocapitalize="characters" placeholder="Ex.: ZF524XXXXX">
+          <button type="button" class="btn-ler" data-ler="fSerie" data-tipo="texto" data-titulo="Ler número de série" aria-label="Ler série com a câmera"><i class="fa-solid fa-camera"></i></button>
+        </div>
+      </div>
+
+      <p class="secao-form">Modelo</p>
+      <small class="dica-tac" id="dicaTac" hidden></small>
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="form-label" for="fModelo">Modelo comercial *</label>
+          <input class="form-control" id="fModelo" autocapitalize="characters" placeholder="Ex.: MOTO G35 5G 256GB">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fNumeroModelo">Número do modelo *</label>
+          <input class="form-control" id="fNumeroModelo" autocapitalize="characters" placeholder="Ex.: XT2433-2">
+        </div>
+      </div>
+
+      <p class="secao-form">Controle interno</p>
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="form-label" for="fPatrimonio">Patrimônio</label>
+          <div class="campo-com-leitor">
+            <input class="form-control" id="fPatrimonio" autocapitalize="characters" placeholder="Ex.: 001234">
+            <button type="button" class="btn-ler" data-ler="fPatrimonio" data-tipo="texto" data-titulo="Ler patrimônio" aria-label="Ler patrimônio com a câmera"><i class="fa-solid fa-camera"></i></button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fLinha">Linha</label>
+          <input class="form-control" id="fLinha" type="tel" inputmode="tel" placeholder="(37) 99999-8888">
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="fStatus">Status *</label>
+        <select class="form-control" id="fStatus">
+          <option value="estoque">Estoque</option>
+          <option value="em_uso">Em uso</option>
+          <option value="manutencao">Manutenção</option>
+          <option value="baixado">Baixado</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="fObs">Observações</label>
+        <textarea class="form-control" id="fObs" rows="3" placeholder="Ex.: tela com risco, acompanha capinha..."></textarea>
+      </div>
+
+      <div class="erros-form" id="errosForm" hidden></div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger" id="btnExcluir" hidden><i class="fa-solid fa-trash"></i> Excluir</button>
+        <span class="espacador"></span>
+        <button type="button" class="btn btn-secondary" id="btnCancelarForm">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btnSalvar"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ============ Leitor de código de barras (tela cheia) ============ -->
+<div class="leitor-overlay" id="leitorOverlay">
+  <div class="leitor-topo">
+    <strong id="leitorTitulo">Ler código</strong>
+    <div class="leitor-acoes">
+      <button class="btn-leitor" id="btnLanterna" hidden aria-label="Lanterna"><i class="fa-solid fa-lightbulb"></i></button>
+      <button class="btn-leitor" id="btnFecharLeitor" aria-label="Fechar leitor"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+  </div>
+  <!-- A biblioteca html5-qrcode coloca o vídeo da câmera dentro desta div -->
+  <div id="leitorVideo"></div>
+  <p class="leitor-aviso info" id="leitorAviso"></p>
+</div>
+
+<!-- Confirmação de exclusão -->
+<div class="modal-overlay" id="confirmOverlay">
+  <div class="modal confirm-modal">
+    <h3>Excluir aparelho?</h3>
+    <div class="modal-body"><p id="confirmTexto" class="text-muted"></p></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" id="btnConfirmNao">Cancelar</button>
+      <button class="btn btn-danger" id="btnConfirmSim"><i class="fa-solid fa-trash"></i> Excluir</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Perfil (usado pelo auth.js) -->
+<div class="modal-overlay" id="profileModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Meu Perfil</h2>
+      <button class="modal-close" onclick="closeProfileModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">Nome de Exibição</label>
+        <input type="text" id="profileNameInput" class="form-control" placeholder="Seu nome completo">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeProfileModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="handleProfileUpdate()">Salvar Alterações</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<!-- Biblioteca do leitor (gratuita, Apache 2.0). Versão fixa para não mudar sozinha. -->
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script type="module" src="js/auth.js"></script>
+<script type="module" src="js/celulares/celulares.js"></script>
+<script>
+  // ── Menu lateral: recolher no computador, abrir/fechar no celular ──
+  const sidebar = document.getElementById('sidebar');
+  const toggleIcon = document.getElementById('toggleIcon');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  document.getElementById('sidebarToggle').addEventListener('click', () => {
+    sidebar.classList.toggle('collapsed');
+    toggleIcon.className = sidebar.classList.contains('collapsed') ? 'fa-solid fa-chevron-right' : 'fa-solid fa-chevron-left';
+    localStorage.setItem('sidebarCollapsed', sidebar.classList.contains('collapsed'));
+  });
+  if (localStorage.getItem('sidebarCollapsed') === 'true') {
+    sidebar.classList.add('collapsed');
+    toggleIcon.className = 'fa-solid fa-chevron-right';
+  }
+  const alternarMenuMobile = (abrir) => {
+    sidebar.classList.toggle('mobile-open', abrir);
+    backdrop.classList.toggle('open', abrir);
+  };
+  document.getElementById('btnMenuMobile').addEventListener('click', () => alternarMenuMobile(true));
+  backdrop.addEventListener('click', () => alternarMenuMobile(false));
+  document.getElementById('refreshBtn').addEventListener('click', () => location.reload());
+
+  // ── Avisos rápidos no canto da tela (mesmo padrão das outras páginas) ──
+  window.showToast = (msg, type = 'success') => {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', warning: 'fa-triangle-exclamation' };
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.success}"></i> `;
+    toast.append(document.createTextNode(msg));   // texto puro: evita injetar HTML
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 4000);
+  };
+
+  // ── PWA: registra o service worker (permite instalar e abrir sem internet) ──
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker não registrado:', e));
+    });
+  }
+</script>
+</body>
+</html>

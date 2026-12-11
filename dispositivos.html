@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dispositivos — Inventário TI</title>
+  <meta name="description" content="Dispositivos registrados pelo agente/quiosque: aprovação, status e localização." />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+  <style>
+    .filters-bar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+      align-items: center;
+    }
+    .filters-bar .search-bar { flex: 1; min-width: 220px; }
+    .filter-select {
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      border-radius: var(--radius-sm);
+      padding: 9px 14px;
+      font-size: 13px;
+      font-family: 'Inter', sans-serif;
+      cursor: pointer;
+      transition: border-color var(--transition);
+    }
+    .filter-select:focus { outline: none; border-color: var(--accent); }
+
+    .equip-name { font-weight: 600; }
+    .equip-meta { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+    .equip-meta.serial { font-size: 11px; color: var(--text-muted); margin-top: 2px; opacity: 0.9; }
+
+    .action-btns { display: flex; gap: 6px; }
+    .btn-icon-sm {
+      width: 30px; height: 30px;
+      border-radius: var(--radius-sm);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-secondary);
+      transition: all var(--transition);
+      cursor: pointer;
+    }
+    .btn-icon-sm:hover { background: var(--accent-light); color: var(--accent); border-color: var(--accent); }
+    .btn-icon-sm.del:hover { background: var(--danger-light); color: var(--danger); border-color: var(--danger); }
+
+    .table-count {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+    .table-count span { color: var(--accent); font-weight: 600; }
+
+    /* Sortable headers */
+    th[data-key] { cursor: pointer; user-select: none; white-space: nowrap; }
+    th[data-key]:hover { color: var(--accent); }
+    .sort-icon { margin-left: 4px; font-size: 10px; opacity: 0.4; transition: opacity 0.2s; }
+    .sort-icon.sort-active { opacity: 1; color: var(--accent); }
+
+    /* Confirm modal */
+    .confirm-modal { max-width: 400px; text-align: center; }
+    .confirm-modal .confirm-icon {
+      width: 56px; height: 56px;
+      border-radius: 50%;
+      background: var(--danger-light);
+      color: var(--danger);
+      font-size: 22px;
+      display: flex; align-items: center; justify-content: center;
+      margin: 0 auto 16px;
+    }
+    .confirm-modal h3 { font-size: 17px; margin-bottom: 8px; }
+    .confirm-modal p { color: var(--text-muted); font-size: 13px; }
+  </style>
+  <style>
+    /* Previne o "flash" de conteúdo restrito antes do JS carregar */
+    .admin-only { display: none; }
+    .permission-can-move, .permission-can-edit { display: none; }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- Sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">
+        <img src="./img/app_logo.png" alt="Inventário TI" class="logo-icon">
+        <span class="logo-text">Inventário TI</span>
+      </div>
+      <button class="sidebar-toggle" id="sidebarToggle">
+        <i class="fa-solid fa-chevron-left" id="toggleIcon"></i>
+      </button>
+    </div>
+    <nav class="sidebar-nav">
+      <p class="nav-section-label">Visão Geral</p>
+      <ul>
+        <li class="nav-item"><a href="index.html"><i class="fa-solid fa-gauge-high"></i><span>Dashboard</span></a></li>
+      </ul>
+      <p class="nav-section-label">Gestão</p>
+      <ul>
+        <li class="nav-item"><a href="equipamentos.html"><i class="fa-solid fa-computer"></i><span>Equipamentos</span></a></li>
+        <li class="nav-item active"><a href="dispositivos.html"><i class="fa-solid fa-laptop-code"></i><span>Dispositivos</span></a></li>
+        <li class="nav-item"><a href="rastreadores.html"><i class="fa-solid fa-satellite-dish"></i><span>Rastreadores</span></a></li>
+        <li class="nav-item"><a href="movimentacoes.html"><i class="fa-solid fa-right-left"></i><span>Movimentações</span></a></li>
+        <li class="nav-item"><a href="manutencoes.html"><i class="fa-solid fa-screwdriver-wrench"></i><span>Manutenções</span></a></li>
+        <li class="nav-item admin-only"><a href="usuarios.html"><i class="fa-solid fa-users"></i><span>Usuários</span></a></li>
+      </ul>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar">A</div>
+        <div class="user-details">
+          <div class="user-name">Administrador</div>
+          <div class="user-role">Painel Web</div>
+          <button class="edit-profile-link" onclick="openProfileModal()">Editar Perfil</button>
+        </div>
+        <button class="logout-btn" onclick="logout()" title="Sair do sistema">
+          <i class="fa-solid fa-right-from-bracket"></i>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <div class="main-wrapper">
+    <header class="top-header">
+      <div class="header-left">
+        <p class="page-breadcrumb">Inventário TI / <span>Dispositivos</span></p>
+      </div>
+      <div class="header-right">
+        <div class="status-indicator">
+          <span class="status-dot"></span>
+          <span id="connectionStatus">Conectado</span>
+        </div>
+        <button class="header-btn" title="Recarregar" id="refreshBtn">
+          <i class="fa-solid fa-rotate-right"></i>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div class="page-header-left">
+          <h1>Dispositivos</h1>
+          <p id="subtitleCount">Carregando dispositivos...</p>
+        </div>
+        <div class="page-header-actions" id="limparPendentesBox" style="display:none;">
+          <button type="button" class="btn btn-secondary" id="btnLimparPendentes"
+                  title="Apaga registros pendentes criados há mais de 7 dias">
+            <i class="fa-solid fa-broom"></i> Limpar pendentes antigos
+          </button>
+        </div>
+      </div>
+
+      <!-- KPIs compactos -->
+      <div class="kpi-grid" style="margin-bottom:20px;">
+        <div class="kpi-card accent">
+          <div class="kpi-icon"><i class="fa-solid fa-laptop-code"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Total</div><div class="kpi-value" id="kTotal">—</div></div>
+        </div>
+        <div class="kpi-card warning">
+          <div class="kpi-icon"><i class="fa-solid fa-hourglass-half"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Pendentes</div><div class="kpi-value" id="kPendentes">—</div></div>
+        </div>
+        <div class="kpi-card success">
+          <div class="kpi-icon"><i class="fa-solid fa-signal"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Online (25 min)</div><div class="kpi-value" id="kOnline">—</div></div>
+        </div>
+        <div class="kpi-card danger">
+          <div class="kpi-icon"><i class="fa-solid fa-stethoscope"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Em Diagnóstico</div><div class="kpi-value" id="kDiagnostico">—</div></div>
+        </div>
+      </div>
+
+      <!-- Modo legado (só admin) -->
+      <div class="card admin-only disp-legado" id="legadoCard">
+        <div class="disp-legado-row">
+          <div>
+            <div class="fw-600"><i class="fa-solid fa-shield-halved" style="color:var(--accent);margin-right:6px;"></i>Modo legado (clientes antigos sem login)</div>
+            <p class="text-muted text-sm" style="margin-top:6px;max-width:760px;">
+              Enquanto <strong>ligado</strong>, o AcessoTI antigo (Python) e o app do tablet continuam gravando no banco
+              <strong>sem login</strong>, como hoje. Ao <strong>desligar</strong>, só dispositivos com identidade própria
+              e aprovados aqui conseguem registrar movimentações — clientes antigos param de funcionar.
+              Desligue só quando todos os PCs e tablets estiverem migrados.
+            </p>
+          </div>
+          <div class="disp-legado-switch">
+            <span class="text-sm" id="legadoLabel">—</span>
+            <label class="switch">
+              <input type="checkbox" id="legadoToggle" disabled>
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filters -->
+      <div class="filters-bar">
+        <div class="search-bar">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="text" id="searchInput" placeholder="Buscar por hostname, MAC, usuário, IP, RustDesk ou equipamento..." />
+        </div>
+        <select class="filter-select" id="filterStatus">
+          <option value="">Todas as aprovações</option>
+          <option value="pendente">Pendente</option>
+          <option value="aprovado">Aprovado</option>
+          <option value="revogado">Revogado</option>
+        </select>
+        <select class="filter-select" id="filterConexao">
+          <option value="">Online e offline</option>
+          <option value="online">Online</option>
+          <option value="offline">Offline</option>
+        </select>
+      </div>
+
+      <!-- Buscar pendente pelo código (A2-05): acha o PC mesmo fora dos 50 pendentes listados -->
+      <div class="filters-bar" id="buscaCodigoBox">
+        <div class="search-bar" style="flex:0 1 340px;">
+          <i class="fa-solid fa-key"></i>
+          <input type="text" id="buscaCodigoInput" maxlength="6" autocomplete="off" spellcheck="false"
+                 placeholder="Buscar pendente pelo código (6 caracteres)"
+                 style="font-family:monospace;letter-spacing:2px;text-transform:uppercase;" />
+        </div>
+        <button type="button" class="btn btn-secondary" id="btnBuscaCodigo">
+          <i class="fa-solid fa-magnifying-glass"></i> Buscar pendente pelo código
+        </button>
+        <span class="text-muted text-sm" id="buscaCodigoStatus" role="status">
+          Leia o código na tela do PC. A lista mostra no máximo 50 pendentes.
+        </span>
+      </div>
+
+      <!-- Table -->
+      <div class="card" style="padding:0;">
+        <div style="padding:16px 20px 0;">
+          <p class="table-count">Exibindo <span id="countDisplay">0</span> dispositivo(s)</p>
+        </div>
+        <div class="table-wrapper">
+          <table id="dispTable">
+            <thead>
+              <tr>
+                <th>Dispositivo</th>
+                <th>Aprovação</th>
+                <th>Conexão</th>
+                <th>Sistema / Versões</th>
+                <th>Usuário Windows</th>
+                <th>Disco / RAM / Bateria</th>
+                <th>RustDesk</th>
+                <th>Equipamento</th>
+                <th style="text-align:center;">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="dispTableBody">
+              <tr><td colspan="9">
+                <div class="empty-state">
+                  <i class="fa-solid fa-circle-notch fa-spin"></i>
+                  <h3>Carregando...</h3>
+                </div>
+              </td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- ── Modal: Aprovar dispositivo ── -->
+<div class="modal-overlay" id="aprovarOverlay">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Aprovar Dispositivo</h2>
+      <button class="modal-close" id="aprovarClose"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="aprovarForm" novalidate>
+      <div class="disp-info-box">
+        <p class="disp-info-label">Dispositivo</p>
+        <div id="aprovarInfo" class="fw-600">—</div>
+        <div id="aprovarInfoMeta" class="equip-meta"></div>
+      </div>
+
+      <!-- Confirmação física: o código aparece na tela do quiosque do PC -->
+      <div class="form-group">
+        <label class="form-label" for="aprovarCodigo">Código exibido na tela do PC *</label>
+        <p class="text-muted text-sm" style="margin:0 0 6px;">
+          Vá até o computador e leia o texto <strong>"Código do dispositivo: XXXXXX"</strong> na tela do quiosque.
+          O painel não mostra o código: ele precisa ser lido no próprio PC.
+        </p>
+        <input class="form-control" type="text" id="aprovarCodigo" maxlength="6" autocomplete="off" spellcheck="false"
+               placeholder="Digite o código lido na tela do PC" style="font-family:monospace;letter-spacing:2px;text-transform:uppercase;" />
+        <p class="text-sm" id="aprovarCodigoStatus" style="margin-top:6px;color:var(--text-muted);">
+          O botão "Aprovar" só é liberado quando o código digitado for igual ao do registro.
+        </p>
+      </div>
+
+      <div class="form-group" id="aprovarAvisoDup" style="display:none;">
+        <p class="text-sm" style="color:var(--warning);margin:0;">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+          <span id="aprovarAvisoDupTexto"></span>
+        </p>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="aprovarEquip">Vincular ao equipamento *</label>
+        <select class="form-control" id="aprovarEquip" required></select>
+        <p class="text-muted text-sm" style="margin-top:6px;">
+          Lista só equipamentos ainda sem dispositivo vinculado. O MAC e o hostname do equipamento serão atualizados com os do dispositivo.
+        </p>
+      </div>
+
+      <div id="novoEquipBox" style="display:none;">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="novoNome">Nome do Equipamento *</label>
+            <input class="form-control" type="text" id="novoNome" maxlength="120" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="novoMarca">Marca</label>
+            <input class="form-control" type="text" id="novoMarca" maxlength="60" placeholder="Ex: Dell, HP, Lenovo" />
+          </div>
+        </div>
+        <p class="text-muted text-sm">Será criado com status "Em Estoque", MAC e hostname do dispositivo.</p>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="aprovarCancelar">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btnAprovarSalvar" disabled>
+          <i class="fa-solid fa-check"></i> Aprovar
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ── Modal: Localização ── -->
+<div class="modal-overlay" id="locOverlay">
+  <div class="modal" style="max-width:760px;">
+    <div class="modal-header">
+      <h2 class="modal-title">Localização — <span id="locTitulo"></span></h2>
+      <button class="modal-close" id="locClose"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <p class="text-muted text-sm" style="margin-bottom:14px;">
+      <i class="fa-solid fa-user-shield"></i> Dado pessoal sensível (LGPD). Consulte apenas quando houver necessidade (ex.: equipamento extraviado).
+    </p>
+    <div id="locAtual"></div>
+    <p class="disp-info-label" style="margin:18px 0 8px;">Histórico (últimos 50)</p>
+    <div class="table-wrapper" style="max-height:320px;overflow-y:auto;">
+      <table>
+        <thead><tr><th>Data</th><th>Precisão</th><th>Fonte</th><th>Mapa</th></tr></thead>
+        <tbody id="locHistBody"></tbody>
+      </table>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" id="locFechar">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Modal: Confirmação genérica ── -->
+<div class="modal-overlay" id="confirmOverlay">
+  <div class="modal confirm-modal">
+    <div class="confirm-icon"><i class="fa-solid fa-triangle-exclamation" id="confirmIcon"></i></div>
+    <h3 id="confirmTitulo">Confirmar?</h3>
+    <p id="confirmText">Esta ação não pode ser desfeita.</p>
+    <div class="modal-footer" style="justify-content:center;">
+      <button class="btn btn-secondary" id="btnConfirmNao">Cancelar</button>
+      <button class="btn btn-danger" id="btnConfirmSim">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Perfil -->
+<div class="modal-overlay" id="profileModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Meu Perfil</h2>
+      <button class="modal-close" onclick="closeProfileModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">Nome de Exibição</label>
+        <input type="text" id="profileNameInput" class="form-control" placeholder="Seu nome completo">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeProfileModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="handleProfileUpdate()">Salvar Alterações</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast-container"></div>
+
+  <script type="module" src="js/auth.js"></script>
+  <script type="module" src="js/dispositivos.js"></script>
+<script>
+  // Sidebar
+  const sidebar = document.getElementById('sidebar');
+  const toggleBtn = document.getElementById('sidebarToggle');
+  const toggleIcon = document.getElementById('toggleIcon');
+  toggleBtn.addEventListener('click', () => {
+    sidebar.classList.toggle('collapsed');
+    toggleIcon.className = sidebar.classList.contains('collapsed') ? 'fa-solid fa-chevron-right' : 'fa-solid fa-chevron-left';
+    localStorage.setItem('sidebarCollapsed', sidebar.classList.contains('collapsed'));
+  });
+  if (localStorage.getItem('sidebarCollapsed') === 'true') {
+    sidebar.classList.add('collapsed');
+    toggleIcon.className = 'fa-solid fa-chevron-right';
+  }
+  document.getElementById('refreshBtn').addEventListener('click', () => location.reload());
+
+  // Toast global
+  function showToast(msg, type = 'success') {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', warning: 'fa-triangle-exclamation' };
+    toast.className = `toast ${type}`;
+    // Página lida com dados de dispositivos (não confiáveis): toast só com texto, nunca HTML
+    const icon = document.createElement('i');
+    icon.className = `fa-solid ${icons[type] || icons.success}`;
+    icon.style.color = `var(--${type === 'error' ? 'danger' : (icons[type] ? type : 'success')})`;
+    toast.appendChild(icon);
+    toast.appendChild(document.createTextNode(' ' + String(msg ?? '')));
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 3500);
+  }
+  window.showToast = showToast;
+</script>
+</body>
+</html>

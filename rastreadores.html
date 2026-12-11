@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rastreadores — Inventário TI</title>
+  <meta name="description" content="Gestão de periféricos e acessórios vinculados aos equipamentos." />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+  <style>
+    .filters-bar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+      align-items: center;
+    }
+    .filters-bar .search-bar { flex: 1; min-width: 250px; }
+    .filter-select {
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      border-radius: var(--radius-sm);
+      padding: 9px 14px;
+      font-size: 13px;
+      font-family: 'Inter', sans-serif;
+      cursor: pointer;
+      transition: border-color var(--transition);
+    }
+    .filter-select:focus { outline: none; border-color: var(--accent); }
+
+    .equip-name { font-weight: 600; font-size: 14px; }
+    .equip-meta { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+
+    .action-btns { display: flex; gap: 6px; }
+    .btn-icon-sm {
+      width: 30px; height: 30px;
+      border-radius: var(--radius-sm);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-secondary);
+      transition: all var(--transition);
+      cursor: pointer;
+    }
+    .btn-icon-sm:hover { background: var(--accent-light); color: var(--accent); border-color: var(--accent); }
+    .btn-icon-sm.del:hover { background: var(--danger-light); color: var(--danger); border-color: var(--danger); }
+
+    /* Estilo para indicação de vínculo */
+    .vinculo-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      padding: 2px 10px;
+      background: rgba(99,102,241,0.08);
+      color: var(--accent);
+      border-radius: 12px;
+      border: 1px solid rgba(99,102,241,0.15);
+      font-weight: 500;
+    }
+
+    .table-count {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+    .table-count span { color: var(--accent); font-weight: 600; }
+    /* Previne o "flash" de conteúdo restrito antes do JS carregar */
+    .admin-only { display: none; }
+    .permission-can-move, .permission-can-edit { display: none; }
+  </style>
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- Sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">
+        <img src="./img/app_logo.png" alt="Inventário TI" class="logo-icon">
+        <span class="logo-text">Inventário TI</span>
+      </div>
+      <button class="sidebar-toggle" id="sidebarToggle"><i class="fa-solid fa-chevron-left" id="toggleIcon"></i></button>
+    </div>
+    <nav class="sidebar-nav">
+      <p class="nav-section-label">Visão Geral</p>
+      <ul>
+        <li class="nav-item"><a href="index.html"><i class="fa-solid fa-gauge-high"></i><span>Dashboard</span></a></li>
+      </ul>
+      <p class="nav-section-label">Gestão</p>
+      <ul>
+        <li class="nav-item"><a href="equipamentos.html"><i class="fa-solid fa-computer"></i><span>Equipamentos</span></a></li>
+        <li class="nav-item"><a href="dispositivos.html"><i class="fa-solid fa-laptop-code"></i><span>Dispositivos</span></a></li>
+        <li class="nav-item active"><a href="rastreadores.html"><i class="fa-solid fa-satellite-dish"></i><span>Rastreadores</span></a></li>
+        <li class="nav-item"><a href="movimentacoes.html"><i class="fa-solid fa-right-left"></i><span>Movimentações</span></a></li>
+        <li class="nav-item"><a href="manutencoes.html"><i class="fa-solid fa-screwdriver-wrench"></i><span>Manutenções</span></a></li>
+        <li class="nav-item admin-only"><a href="usuarios.html"><i class="fa-solid fa-users"></i><span>Usuários</span></a></li>
+      </ul>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar">A</div>
+        <div class="user-details">
+          <div class="user-name">Administrador</div>
+          <div class="user-role">Painel Web</div>
+          <button class="edit-profile-link" onclick="openProfileModal()">Editar Perfil</button>
+        </div>
+        <button class="logout-btn" onclick="logout()" title="Sair do sistema">
+          <i class="fa-solid fa-right-from-bracket"></i>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Wrapper -->
+  <div class="main-wrapper">
+    <header class="top-header">
+      <div class="header-left">
+        <p class="page-breadcrumb">Inventário TI / <span>Rastreadores</span></p>
+      </div>
+      <div class="header-right">
+        <div class="status-indicator"><span class="status-dot"></span><span id="connectionStatus">Conectado</span></div>
+        <button class="header-btn" title="Recarregar" id="refreshBtn"><i class="fa-solid fa-rotate-right"></i></button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div class="page-header">
+        <div class="page-header-left">
+          <h1>Rastreadores</h1>
+          <p id="subtitleCount">Carregando itens...</p>
+        </div>
+        <div class="page-header-actions">
+          <button class="btn btn-secondary" onclick="exportarRastreadoresCSV()"><i class="fa-solid fa-file-csv"></i> Exportar CSV</button>
+          <button class="btn btn-primary permission-can-edit" id="btnNovoRastreador"><i class="fa-solid fa-plus"></i> Novo Rastreador</button>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="kpi-grid" style="margin-bottom:20px;">
+        <div class="kpi-card accent">
+          <div class="kpi-icon"><i class="fa-solid fa-satellite-dish"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Total</div><div class="kpi-value" id="kTotal">—</div></div>
+        </div>
+        <div class="kpi-card success">
+          <div class="kpi-icon"><i class="fa-solid fa-user-check"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Em Uso</div><div class="kpi-value" id="kUso">—</div></div>
+        </div>
+        <div class="kpi-card info">
+          <div class="kpi-icon"><i class="fa-solid fa-box"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Em Estoque</div><div class="kpi-value" id="kEstoque">—</div></div>
+        </div>
+        <div class="kpi-card warning">
+          <div class="kpi-icon"><i class="fa-solid fa-screwdriver-wrench"></i></div>
+          <div class="kpi-info"><div class="kpi-label">Em Manutenção</div><div class="kpi-value" id="kManutencao">—</div></div>
+        </div>
+      </div>
+
+      <!-- Filtros -->
+      <div class="filters-bar">
+        <div class="search-bar">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="text" id="searchInput" placeholder="Buscar por nome, marca, série, responsável..." />
+        </div>
+        <select class="filter-select" id="filterStatus">
+          <option value="">Todos os status</option>
+          <option value="Em Estoque">Em Estoque</option>
+          <option value="Em Uso">Em Uso</option>
+          <option value="Em Manutenção">Em Manutenção</option>
+        </select>
+      </div>
+
+      <!-- Tabela -->
+      <div class="card" style="padding:0;">
+        <div style="padding:16px 20px 0;">
+          <p class="table-count">Exibindo <span id="countDisplay">0</span> item(s)</p>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Rastreador</th>
+                <th>Identificação</th>
+                <th>Status</th>
+                <th>Responsável / Setor</th>
+                <th>Última Ativação</th>
+                <th style="text-align:center;">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="rastTableBody">
+              <tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-circle-notch fa-spin"></i><h3>Carregando...</h3></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- Modal Formulário -->
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title" id="modalTitle">Novo Rastreador</h2>
+      <button class="modal-close" id="modalClose"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="rastForm" novalidate>
+      <input type="hidden" id="rastId">
+      
+      <p style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--text-muted);margin-bottom:12px;">
+        Informações do Rastreador
+      </p>
+      
+      <div class="form-grid">
+        <div class="form-group" style="grid-column: span 2;">
+          <label class="form-label" for="fNome">Nome *</label>
+          <input class="form-control" type="text" id="fNome" maxlength="120" placeholder="Ex: Rasther 4S, Raven, Launch" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fMarca">Marca</label>
+          <input class="form-control" type="text" id="fMarca" maxlength="60" placeholder="Ex: Tecnomotor, Launch">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fModelo">Modelo</label>
+          <input class="form-control" type="text" id="fModelo" maxlength="120" placeholder="Ex: 4S">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fPatrimonio">Patrimônio</label>
+          <input class="form-control" type="text" id="fPatrimonio" maxlength="60" placeholder="Ex: RAS-001">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fNumSerie">Nº de Série</label>
+          <input class="form-control" type="text" id="fNumSerie" maxlength="80" placeholder="Ex: SN-123456">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fStatus">Status *</label>
+          <select class="form-control" id="fStatus" required>
+            <option value="Em Estoque">Em Estoque</option>
+            <option value="Em Uso">Em Uso</option>
+            <option value="Em Manutenção">Em Manutenção</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fUsuario">Responsável</label>
+          <input class="form-control" type="text" id="fUsuario" maxlength="100" placeholder="Quem está com o rastreador">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="fSetor">Setor / Local</label>
+          <input class="form-control" type="text" id="fSetor" maxlength="100" placeholder="Ex: Pátio, Oficina">
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-top:16px;">
+        <label class="form-label" for="fObs">Observações</label>
+        <textarea class="form-control" id="fObs" maxlength="2000" rows="3" placeholder="Informações adicionais sobre este rastreador..."></textarea>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnCancelar">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btnSalvar">
+          <i class="fa-solid fa-floppy-disk"></i> Salvar
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Confirmar Exclusão -->
+<div class="modal-overlay" id="confirmOverlay">
+  <div class="modal confirm-modal">
+    <div class="confirm-icon"><i class="fa-solid fa-trash"></i></div>
+    <h3 id="confirmTitle">Excluir Rastreador?</h3>
+    <div class="modal-body"><p id="confirmText" style="text-align:center; color:var(--text-muted);"></p></div>
+    <div class="modal-footer" style="justify-content:center;">
+      <button class="btn btn-secondary" id="btnConfirmNao">Cancelar</button>
+      <button class="btn btn-danger" id="btnConfirmSim">
+        <i class="fa-solid fa-trash"></i> Excluir
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Perfil -->
+<div class="modal-overlay" id="profileModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Meu Perfil</h2>
+      <button class="modal-close" onclick="closeProfileModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">Nome de Exibição</label>
+        <input type="text" id="profileNameInput" class="form-control" placeholder="Seu nome completo">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeProfileModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="handleProfileUpdate()">Salvar Alterações</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+  <script type="module" src="js/auth.js"></script>
+  <script type="module" src="js/rastreadores.js"></script>
+<script>
+  // Sidebar Toggle
+  const sidebar = document.getElementById('sidebar');
+  const toggleBtn = document.getElementById('sidebarToggle');
+  const toggleIcon = document.getElementById('toggleIcon');
+  toggleBtn.addEventListener('click', () => {
+    sidebar.classList.toggle('collapsed');
+    toggleIcon.className = sidebar.classList.contains('collapsed') ? 'fa-solid fa-chevron-right' : 'fa-solid fa-chevron-left';
+    localStorage.setItem('sidebarCollapsed', sidebar.classList.contains('collapsed'));
+  });
+  if (localStorage.getItem('sidebarCollapsed') === 'true') {
+    sidebar.classList.add('collapsed');
+    toggleIcon.className = 'fa-solid fa-chevron-right';
+  }
+  document.getElementById('refreshBtn').addEventListener('click', () => location.reload());
+
+  window.showToast = (msg, type = 'success') => {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', warning: 'fa-triangle-exclamation' };
+    toast.className = `toast ${type}`;
+    // Mensagens podem conter nomes vindos do banco (não confiáveis): toast só com texto, nunca HTML
+    const icon = document.createElement('i');
+    icon.className = `fa-solid ${icons[type] || icons.success}`;
+    toast.appendChild(icon);
+    toast.appendChild(document.createTextNode(' ' + String(msg ?? '')));
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 3500);
+  };
+</script>
+</body>
+</html>
