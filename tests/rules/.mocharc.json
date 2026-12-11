@@ -1,4 +1,4 @@
 {
   "timeout": 20000,
-  "spec": ["regras.test.js"]
+  "spec": ["regras.test.js", "celulares.test.js"]
 }

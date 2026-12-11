@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <!-- viewport-fit=cover: usa a tela inteira em celulares com "notch" quando instalado como app -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Responsáveis — Inventário TI</title>
+  <meta name="description" content="Responsáveis pelos celulares corporativos." />
+
+  <!-- PWA: o manifest descreve o app (nome, ícone, cor) para "Adicionar à tela inicial" -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#111827" />
+  <link rel="apple-touch-icon" href="img/icon-192.png" />
+
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/mobile.css" />
+  <link rel="icon" type="image/png" href="img/icon-192.png">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+  <!-- Igual às outras páginas da v2: o item "Usuários" fica escondido até o auth.js
+       confirmar que a pessoa é admin (evita o menu "piscar" antes do JS carregar). -->
+  <style>.admin-only { display: none; }</style>
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- Menu lateral (igual às outras páginas, com o item Celulares ativo) -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">
+        <img src="./img/app_logo.png" alt="Inventário TI" class="logo-icon">
+        <span class="logo-text">Inventário TI</span>
+      </div>
+      <button class="sidebar-toggle" id="sidebarToggle"><i class="fa-solid fa-chevron-left" id="toggleIcon"></i></button>
+    </div>
+    <nav class="sidebar-nav">
+      <p class="nav-section-label">Visão Geral</p>
+      <ul>
+        <li class="nav-item"><a href="index.html"><i class="fa-solid fa-gauge-high"></i><span>Dashboard</span></a></li>
+      </ul>
+      <p class="nav-section-label">Gestão</p>
+      <ul>
+        <li class="nav-item"><a href="equipamentos.html"><i class="fa-solid fa-computer"></i><span>Equipamentos</span></a></li>
+        <li class="nav-item"><a href="dispositivos.html"><i class="fa-solid fa-laptop-code"></i><span>Dispositivos</span></a></li>
+        <li class="nav-item"><a href="rastreadores.html"><i class="fa-solid fa-satellite-dish"></i><span>Rastreadores</span></a></li>
+        <li class="nav-item"><a href="celulares.html"><i class="fa-solid fa-mobile-screen-button"></i><span>Celulares</span></a></li>
+        <li class="nav-item active"><a href="responsaveis.html"><i class="fa-solid fa-id-card"></i><span>Responsáveis</span></a></li>
+        <li class="nav-item"><a href="movimentacoes.html"><i class="fa-solid fa-right-left"></i><span>Movimentações</span></a></li>
+        <li class="nav-item"><a href="manutencoes.html"><i class="fa-solid fa-screwdriver-wrench"></i><span>Manutenções</span></a></li>
+        <li class="nav-item admin-only"><a href="usuarios.html"><i class="fa-solid fa-users"></i><span>Usuários</span></a></li>
+      </ul>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="user-avatar">A</div>
+        <div class="user-details">
+          <div class="user-name">Administrador</div>
+          <div class="user-role">Painel Web</div>
+          <button class="edit-profile-link" onclick="openProfileModal()">Editar Perfil</button>
+        </div>
+        <button class="logout-btn" onclick="logout()" title="Sair do sistema">
+          <i class="fa-solid fa-right-from-bracket"></i>
+        </button>
+      </div>
+    </div>
+  </aside>
+  <!-- Fundo escuro atrás do menu quando ele abre no celular (toque fora fecha) -->
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+  <div class="main-wrapper">
+    <header class="top-header">
+      <div class="header-left">
+        <!-- Botão "hambúrguer": só aparece em telas pequenas (ver mobile.css) -->
+        <button class="header-btn btn-menu-mobile" id="btnMenuMobile" aria-label="Abrir menu">
+          <i class="fa-solid fa-bars"></i>
+        </button>
+        <p class="page-breadcrumb">Inventário TI / <span>Responsáveis</span></p>
+      </div>
+      <div class="header-right">
+        <button class="header-btn" title="Recarregar" id="refreshBtn"><i class="fa-solid fa-rotate-right"></i></button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Aviso de acesso: aparece se o usuário logou mas não está na lista de autorizados -->
+      <div class="alert-box danger" id="avisoAcesso" hidden>
+        <i class="fa-solid fa-lock"></i>
+        <div class="alert-body">
+          <strong>Acesso não autorizado a este módulo.</strong><br>
+          <span>Peça ao administrador para cadastrar este identificador (UID) na coleção <code>autorizados</code>:</span>
+          <div class="uid-box"><code id="uidUsuario"></code>
+            <button class="btn btn-secondary btn-sm" id="btnCopiarUid"><i class="fa-regular fa-copy"></i> Copiar</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="page-header">
+        <div class="page-header-left">
+          <h1>Responsáveis</h1>
+          <p id="subtitleCount">Carregando...</p>
+        </div>
+        <div class="page-header-actions">
+          <button class="btn btn-primary btn-grande" id="btnNovoResponsavel">
+            <i class="fa-solid fa-user-plus"></i> Novo responsável
+          </button>
+        </div>
+      </div>
+
+      <div class="filtros-celular">
+        <div class="search-bar">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="search" id="campoBusca" placeholder="Nome ou setor..." />
+        </div>
+        <select class="form-control" id="filtroTipo">
+          <option value="">CLT e PJ</option>
+          <option value="CLT">Só CLT</option>
+          <option value="PJ">Só PJ</option>
+          <option value="inativos">Inativos (desligados)</option>
+        </select>
+      </div>
+
+      <!-- LGPD: a lista mostra o CPF mascarado; o número completo só aparece ao abrir o cadastro -->
+      <div class="lista-celulares" id="listaResponsaveis">
+        <div class="empty-state"><i class="fa-solid fa-circle-notch fa-spin"></i><h3>Carregando...</h3></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<button class="fab" id="fabNovo" aria-label="Novo responsável"><i class="fa-solid fa-user-plus"></i></button>
+
+<!-- ============ Formulário do responsável ============ -->
+<div class="modal-overlay form-tela-cheia" id="formOverlay">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title" id="formTitulo">Novo responsável</h2>
+      <button class="modal-close" id="btnFecharForm" aria-label="Fechar"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="formResponsavel" novalidate autocomplete="off">
+      <div class="form-group">
+        <label class="form-label" for="fNome">Nome completo *</label>
+        <input class="form-control" id="fNome" autocapitalize="words" maxlength="120" placeholder="Como está no documento">
+      </div>
+
+      <div class="form-group">
+        <span class="form-label">Tipo de vínculo *</span>
+        <!-- Botões grandes de escolha (mais fáceis de tocar que um select) -->
+        <div class="escolha-tipo">
+          <label><input type="radio" name="tipoVinculo" value="CLT" checked> <span>CLT</span></label>
+          <label><input type="radio" name="tipoVinculo" value="PJ"> <span>PJ</span></label>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="fDocumento" id="rotuloDocumento">CPF *</label>
+        <input class="form-control" id="fDocumento" inputmode="numeric" placeholder="000.000.000-00">
+        <small class="dica-campo" id="dicaDocumento"></small>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="fSetor">Setor *</label>
+        <!-- datalist: sugere setores já usados, mas permite digitar um novo -->
+        <input class="form-control" id="fSetor" list="listaSetores" maxlength="80" placeholder="Ex.: Comercial">
+        <datalist id="listaSetores"></datalist>
+      </div>
+
+      <div class="form-group">
+        <label class="check-linha"><input type="checkbox" id="fAtivo" checked> Ativo (desmarque quando a pessoa sair da empresa)</label>
+      </div>
+
+      <div class="erros-form" id="errosForm" hidden></div>
+
+      <!-- Aparelhos e histórico desta pessoa (só na edição) -->
+      <div id="blocoHistorico" hidden>
+        <p class="secao-form">Histórico de aparelhos</p>
+        <ul class="historico" id="historicoResponsavel"></ul>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger" id="btnExcluir" hidden><i class="fa-solid fa-trash"></i> Excluir</button>
+        <span class="espacador"></span>
+        <button type="button" class="btn btn-secondary" id="btnCancelarForm">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btnSalvar"><i class="fa-solid fa-floppy-disk"></i> Salvar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Confirmação de exclusão -->
+<div class="modal-overlay" id="confirmOverlay">
+  <div class="modal confirm-modal">
+    <h3>Excluir responsável?</h3>
+    <div class="modal-body"><p id="confirmTexto" class="text-muted"></p></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" id="btnConfirmNao">Cancelar</button>
+      <button class="btn btn-danger" id="btnConfirmSim"><i class="fa-solid fa-trash"></i> Excluir</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Perfil (usado pelo auth.js) -->
+<div class="modal-overlay" id="profileModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title">Meu Perfil</h2>
+      <button class="modal-close" onclick="closeProfileModal()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">Nome de Exibição</label>
+        <input type="text" id="profileNameInput" class="form-control" placeholder="Seu nome completo">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeProfileModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="handleProfileUpdate()">Salvar Alterações</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script type="module" src="js/auth.js"></script>
+<script type="module" src="js/celulares/responsaveis.js"></script>
+<script>
+  // ── Menu lateral: recolher no computador, abrir/fechar no celular ──
+  const sidebar = document.getElementById('sidebar');
+  const toggleIcon = document.getElementById('toggleIcon');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  document.getElementById('sidebarToggle').addEventListener('click', () => {
+    sidebar.classList.toggle('collapsed');
+    toggleIcon.className = sidebar.classList.contains('collapsed') ? 'fa-solid fa-chevron-right' : 'fa-solid fa-chevron-left';
+    localStorage.setItem('sidebarCollapsed', sidebar.classList.contains('collapsed'));
+  });
+  if (localStorage.getItem('sidebarCollapsed') === 'true') {
+    sidebar.classList.add('collapsed');
+    toggleIcon.className = 'fa-solid fa-chevron-right';
+  }
+  const alternarMenuMobile = (abrir) => {
+    sidebar.classList.toggle('mobile-open', abrir);
+    backdrop.classList.toggle('open', abrir);
+  };
+  document.getElementById('btnMenuMobile').addEventListener('click', () => alternarMenuMobile(true));
+  backdrop.addEventListener('click', () => alternarMenuMobile(false));
+  document.getElementById('refreshBtn').addEventListener('click', () => location.reload());
+
+  // ── Avisos rápidos no canto da tela (mesmo padrão das outras páginas) ──
+  window.showToast = (msg, type = 'success') => {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', warning: 'fa-triangle-exclamation' };
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.success}"></i> `;
+    toast.append(document.createTextNode(msg));   // texto puro: evita injetar HTML
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 4000);
+  };
+
+  // ── PWA: registra o service worker (permite instalar e abrir sem internet) ──
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker não registrado:', e));
+    });
+  }
+</script>
+</body>
+</html>

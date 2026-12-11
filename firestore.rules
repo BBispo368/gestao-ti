@@ -745,9 +745,12 @@ service cloud.firestore {
       allow create: if request.resource.data.imei1 == imei &&
         celularValido(request.resource.data) &&
         autorizadoCelulares();
-      // Na edição o IMEI 1 não muda
+      // Na edição o IMEI 1 não muda, e aparelho com responsável fica "em uso"
+      // (para sair desse status é preciso registrar a devolução).
       allow update: if request.resource.data.imei1 == resource.data.imei1 &&
         celularValido(request.resource.data) &&
+        (request.resource.data.get('vinculoAtualId', null) == null ||
+          request.resource.data.status == 'em_uso') &&
         autorizadoCelulares();
       allow delete: if autorizadoCelulares();
     }
@@ -759,6 +762,58 @@ service cloud.firestore {
         request.resource.data.modelo is string &&
         request.resource.data.numeroModelo is string &&
         autorizadoCelulares();
+      allow delete: if false;
+    }
+
+    // Responsáveis pelos aparelhos (guardam CPF/CNPJ → acesso restrito)
+    // CPF: 11 dígitos. CNPJ: 12 letras/números + 2 dígitos (padrão alfanumérico de 2026).
+    function responsavelValido(d) {
+      return d.nome is string && d.nome.size() >= 3 && d.nome.size() <= 120 &&
+        d.tipoVinculo in ['CLT', 'PJ'] &&
+        d.documento is string &&
+        ((d.tipoVinculo == 'CLT' && d.documento.matches('^[0-9]{11}$')) ||
+         (d.tipoVinculo == 'PJ' && d.documento.matches('^[0-9A-Z]{12}[0-9]{2}$'))) &&
+        d.setor is string && d.setor.size() > 0 && d.setor.size() <= 80 &&
+        d.ativo is bool;
+    }
+
+    match /responsaveis/{respId} {
+      allow read, delete: if autorizadoCelulares();
+      allow create, update: if responsavelValido(request.resource.data) && autorizadoCelulares();
+    }
+
+    // Vínculos = histórico de posse (quem teve o aparelho, de quando até quando).
+    match /vinculos/{vincId} {
+      allow read: if autorizadoCelulares();
+
+      // Criar: nasce ativo e sem data de fim. getAfter() confere, DEPOIS da transação,
+      // que o celular aponta para este vínculo: impede vínculo "solto" ou dois ao mesmo tempo.
+      allow create: if request.resource.data.ativo == true &&
+        request.resource.data.fim == null &&
+        request.resource.data.celularId is string &&
+        request.resource.data.celularId.matches('^[0-9]{15}$') &&
+        request.resource.data.responsavelId is string &&
+        request.resource.data.responsavelNome is string &&
+        request.resource.data.inicio is timestamp &&
+        request.resource.data.linha is string &&
+        request.resource.data.observacoes is string &&
+        request.resource.data.observacoes.size() <= 500 &&
+        autorizadoCelulares() &&
+        getAfter(/databases/$(database)/documents/celulares/$(request.resource.data.celularId))
+          .data.get('vinculoAtualId', null) == vincId;
+
+      // Atualizar = SÓ a devolução: de ativo para encerrado, mexendo apenas nos campos
+      // da devolução. Quem entregou, quando e para quem nunca muda.
+      allow update: if resource.data.ativo == true &&
+        alterados().hasOnly(['ativo', 'fim', 'observacoesDevolucao', 'encerradoEm', 'encerradoPor']) &&
+        request.resource.data.ativo == false &&
+        request.resource.data.fim is timestamp &&
+        request.resource.data.fim >= resource.data.inicio &&
+        request.resource.data.get('observacoesDevolucao', '') is string &&
+        request.resource.data.get('observacoesDevolucao', '').size() <= 500 &&
+        autorizadoCelulares();
+
+      // Histórico é permanente: ninguém apaga pelo site.
       allow delete: if false;
     }
 

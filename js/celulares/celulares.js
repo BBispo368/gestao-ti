@@ -14,13 +14,14 @@
 //   - autorizados/{UID}    → quem pode usar o módulo (criado só pelo Console)
 // ============================================================
 import { db, auth } from '../firebase-config.js';
-import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.7.1/firebase-auth.js';
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
   onSnapshot, query, where, runTransaction, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/11.7.1/firebase-firestore.js';
 import { validarIMEI, extrairTAC, formatarLinha, validarLinha, somenteDigitos } from './imei.js';
 import { abrirLeitor } from './scanner.js';
+import { aguardarAutorizacao, escapar, formatarData, dataDoInput, dataParaInput } from './comum.js';
+import { vincular, devolver, historicoDoCelular, celularTemHistorico, mensagemErroVinculo } from './vinculos.js';
 
 // ── Constantes ───────────────────────────────────────────────
 // Guardamos no banco um "código" curto (em_uso) e mostramos um rótulo bonito.
@@ -34,6 +35,7 @@ const STATUS = {
 
 // ── Estado da tela ───────────────────────────────────────────
 let celulares = [];        // cópia local da coleção, atualizada pelo onSnapshot
+let responsaveis = [];     // responsáveis ATIVOS, para a lista do vínculo
 let editandoId = null;     // null = cadastro novo; senão, o IMEI do aparelho em edição
 let tacAtual = null;       // { tac, dados } do IMEI 1 digitado (dados = null se TAC novo)
 let modeloVeioDoTac = false; // true se os campos de modelo foram preenchidos automaticamente
@@ -42,51 +44,23 @@ let modeloVeioDoTac = false; // true se os campos de modelo foram preenchidos au
 const $ = (id) => document.getElementById(id);
 
 // ============================================================
-//  1. AUTORIZAÇÃO
+//  1. AUTORIZAÇÃO (a função fica em comum.js, usada pelas duas telas)
 // ============================================================
-// O auth.js já manda para o login quem não está logado.
-// Aqui esperamos o Firebase dizer QUEM é o usuário antes de consultar
-// o banco — se consultarmos antes, as regras recusam (ainda sem login).
-onAuthStateChanged(auth, async (usuario) => {
-  if (!usuario) return;
+aguardarAutorizacao(() => {
+  iniciarListaEmTempoReal();
+  carregarResponsaveis();
+  // Atalho do app instalado: celulares.html?novo=1 já abre o cadastro.
+  if (new URLSearchParams(location.search).has('novo')) abrirFormulario();
+}, ['#btnNovoCelular', '#fabNovo', '.filtros-celular', '.kpi-compacto', '#listaCelulares']);
 
-  // Na v2, o auth.js confere o perfil do painel (usuarios/{uid}) e cria a promessa
-  // window.authReady. Esperamos ela terminar: se o perfil não estiver liberado, o
-  // auth.js já desloga a pessoa e não há por que consultar os celulares.
-  if (window.authReady) await window.authReady;
-  if (window.isActiveUser === false || !auth.currentUser) return;
-
-  if (await estaAutorizado(usuario.uid)) {
-    iniciarListaEmTempoReal();
-    // Atalho do app instalado: celulares.html?novo=1 já abre o cadastro.
-    if (new URLSearchParams(location.search).has('novo')) abrirFormulario();
-  } else {
-    mostrarAcessoNegado(usuario.uid);
-  }
-});
-
-async function estaAutorizado(uid) {
-  try {
-    const snap = await getDoc(doc(db, 'autorizados', uid));
-    return snap.exists();
-  } catch (erro) {
-    // "permission-denied" aqui também significa "não autorizado".
-    console.warn('Verificação de autorização falhou:', erro.code);
-    return false;
-  }
-}
-
-function mostrarAcessoNegado(uid) {
-  $('avisoAcesso').hidden = false;
-  $('uidUsuario').textContent = uid;
-  $('btnNovoCelular').hidden = true;
-  $('fabNovo').hidden = true;
-  $('subtitleCount').textContent = 'Sem acesso';
-  $('listaCelulares').innerHTML = '';
-  $('btnCopiarUid').onclick = async () => {
-    await navigator.clipboard.writeText(uid);
-    showToast('UID copiado.');
-  };
+/** Mantém a lista de responsáveis ativos em memória (para o formulário de vínculo). */
+function carregarResponsaveis() {
+  onSnapshot(collection(db, 'responsaveis'), (snap) => {
+    responsaveis = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .filter((r) => r.ativo !== false)
+      .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+    preencherListaResponsaveis();
+  }, (erro) => console.error('Erro ao ouvir responsáveis:', erro));
 }
 
 // ============================================================
@@ -124,7 +98,7 @@ function renderizarLista() {
   const filtrados = celulares.filter((c) => {
     if (status && c.status !== status) return false;
     if (!termo) return true;
-    const texto = [c.modelo, c.numeroModelo, c.patrimonio, c.serie, c.linha].join(' ').toLowerCase();
+    const texto = [c.modelo, c.numeroModelo, c.patrimonio, c.serie, c.linha, c.responsavelAtual?.nome].join(' ').toLowerCase();
     // Também busca só pelos números (ex.: digitar "9999" acha a linha e o IMEI).
     const numeros = [c.imei1, c.imei2, somenteDigitos(c.linha)].join(' ');
     return texto.includes(termo) || (termoDigitos.length >= 3 && numeros.includes(termoDigitos));
@@ -151,6 +125,7 @@ function renderizarLista() {
           <span class="badge ${st.classe}">${st.rotulo}</span>
         </div>
         <div class="cartao-sub">${escapar(c.numeroModelo || '')}</div>
+        ${c.responsavelAtual ? `<div class="cartao-resp"><i class="fa-solid fa-user"></i> ${escapar(c.responsavelAtual.nome)} · ${escapar(c.responsavelAtual.setor)}</div>` : ''}
         <dl class="cartao-dados">
           <div><dt>IMEI 1</dt><dd>${escapar(c.imei1)}</dd></div>
           <div><dt>Patrimônio</dt><dd>${escapar(c.patrimonio || '—')}</dd></div>
@@ -203,6 +178,11 @@ function abrirFormulario(dados = null) {
     $('fObs').value = dados.observacoes || '';
     tacAtual = { tac: dados.tac || extrairTAC(dados.imei1), dados: null };
   }
+
+  // Responsável e histórico: só para aparelho já gravado.
+  $('blocoResponsavel').hidden = !dados;
+  if (dados) mostrarVinculo(dados);
+  else { $('fStatus').disabled = false; $('dicaStatus').textContent = ''; }
 
   $('formOverlay').classList.add('open');
 }
@@ -432,8 +412,14 @@ $('formCelular').addEventListener('submit', async (e) => {
     }
 
     await salvarModeloTAC(tac, d.modelo, d.numeroModelo);
-    showToast(editandoId ? 'Aparelho atualizado.' : 'Aparelho cadastrado.');
-    fecharFormulario();
+    if (editandoId) {
+      showToast('Aparelho atualizado.');
+      fecharFormulario();
+    } else {
+      // Reabre o aparelho recém-criado: assim já dá para vincular a alguém sem procurar na lista.
+      showToast('Aparelho cadastrado. Agora você pode vincular a um responsável.');
+      abrirFormulario({ id: d.imei1, ...d });
+    }
   } catch (erro) {
     console.error('Erro ao salvar:', erro);
     if (erro.message === 'IMEI_DUPLICADO') {
@@ -453,7 +439,12 @@ $('formCelular').addEventListener('submit', async (e) => {
 // ============================================================
 // Excluir serve para corrigir cadastro errado. Aparelho que saiu de uso
 // deve ficar com status "Baixado", para não perder o histórico.
-$('btnExcluir').addEventListener('click', () => {
+$('btnExcluir').addEventListener('click', async () => {
+  // Aparelho com histórico de vínculo faz parte de termos assinados: não pode sumir.
+  if (await celularTemHistorico(editandoId)) {
+    mostrarErros(['Este aparelho já teve responsável e faz parte do histórico. Use o status "Baixado" em vez de excluir.']);
+    return;
+  }
   $('confirmTexto').textContent = `IMEI ${editandoId}. Use apenas para corrigir cadastro feito por engano; para aparelho fora de uso, prefira o status "Baixado".`;
   $('confirmOverlay').classList.add('open');
 });
@@ -470,8 +461,154 @@ $('btnConfirmSim').addEventListener('click', async () => {
   }
 });
 
-// ── Utilitário ───────────────────────────────────────────────
-/** Troca < > & " ' por códigos HTML, para texto do banco nunca virar código na tela. */
-function escapar(texto) {
-  return String(texto ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// ============================================================
+//  8. RESPONSÁVEL: VÍNCULO, DEVOLUÇÃO E HISTÓRICO
+//  (as gravações ficam em vinculos.js; aqui é só a parte da tela)
+// ============================================================
+
+/** Mostra quem está com o aparelho e ajusta botões e status. */
+function mostrarVinculo(c) {
+  const r = c.responsavelAtual;
+  if (r) {
+    $('vinculoAtual').innerHTML = `
+      <i class="fa-solid fa-user"></i>
+      <div><strong>${escapar(r.nome)}</strong> <span class="badge badge-accent">${escapar(r.tipoVinculo)}</span><br>
+      <span class="text-muted">${escapar(r.setor)} · desde ${formatarData(r.desde)} · linha ${escapar(c.linha || '—')}</span></div>`;
+    // Enquanto há vínculo, o status fica travado em "Em uso": a saída é pela devolução.
+    // Isso evita o aparelho aparecer "em estoque" com alguém ainda responsável por ele.
+    $('fStatus').disabled = true;
+    $('dicaStatus').textContent = 'Travado enquanto houver responsável. Para mudar, registre a devolução.';
+  } else {
+    $('vinculoAtual').innerHTML = '<i class="fa-solid fa-box"></i><div class="text-muted">Sem responsável no momento.</div>';
+    $('fStatus').disabled = false;
+    $('dicaStatus').textContent = '';
+  }
+  $('btnVincular').hidden = !!r || c.status === 'baixado';
+  $('btnDevolver').hidden = !r;
+  carregarHistorico(c.id);
 }
+
+async function carregarHistorico(celularId) {
+  const ul = $('historicoCelular');
+  ul.innerHTML = '<li class="text-muted">Carregando...</li>';
+  try {
+    const lista = await historicoDoCelular(celularId);
+    ul.innerHTML = lista.length
+      ? lista.map((v) => `
+          <li>
+            <strong>${escapar(v.responsavelNome)}</strong> · ${escapar(v.setor)} · ${escapar(v.tipoVinculo)}<br>
+            <span class="text-muted">${formatarData(v.inicio)} → ${v.ativo ? '<b>atual</b>' : formatarData(v.fim)}
+            · linha ${escapar(v.linha || '—')}</span>
+            ${v.observacoesDevolucao ? `<br><span class="text-muted">Devolução: ${escapar(v.observacoesDevolucao)}</span>` : ''}
+          </li>`).join('')
+      : '<li class="text-muted">Este aparelho ainda não teve responsável.</li>';
+  } catch (erro) {
+    console.error(erro);
+    ul.innerHTML = '<li class="text-muted">Não foi possível carregar o histórico.</li>';
+  }
+}
+
+// ── Lista de responsáveis no formulário de vínculo (com filtro) ──
+function preencherListaResponsaveis() {
+  const termo = $('vBuscaResp').value.trim().toLowerCase();
+  const lista = responsaveis.filter((r) => !termo || `${r.nome} ${r.setor}`.toLowerCase().includes(termo));
+  // Só nome, setor e tipo: o CPF não aparece aqui (LGPD — não é necessário para escolher).
+  $('vResponsavel').innerHTML = lista.length
+    ? lista.map((r) => `<option value="${escapar(r.id)}">${escapar(r.nome)} — ${escapar(r.setor)} (${escapar(r.tipoVinculo)})</option>`).join('')
+    : '<option disabled>Nenhum responsável encontrado</option>';
+  if (lista.length === 1) $('vResponsavel').value = lista[0].id;   // filtro achou só um: já seleciona
+}
+$('vBuscaResp').addEventListener('input', preencherListaResponsaveis);
+$('btnAtualizarResp').addEventListener('click', () => { preencherListaResponsaveis(); showToast('Lista atualizada.'); });
+$('vLinha').addEventListener('input', (e) => { e.target.value = formatarLinha(e.target.value); });
+
+// Botões "Cancelar"/"X" das janelas de vínculo e devolução (atributo data-fechar).
+document.querySelectorAll('[data-fechar]').forEach((b) =>
+  b.addEventListener('click', () => $(b.dataset.fechar).classList.remove('open')));
+
+function mostrarErrosEm(caixaId, erros) {
+  const caixa = $(caixaId);
+  caixa.innerHTML = `<ul>${erros.map((e) => `<li>${escapar(e)}</li>`).join('')}</ul>`;
+  caixa.hidden = false;
+}
+
+// ── Abrir e confirmar o vínculo ──────────────────────────────
+$('btnVincular').addEventListener('click', () => {
+  $('formVinculo').reset();
+  $('errosVinculo').hidden = true;
+  $('vinculoAparelho').textContent = `${$('fModelo').value} · IMEI ${editandoId}`;
+  $('vLinha').value = $('fLinha').value;      // a linha que já está no aparelho
+  $('vInicio').value = dataParaInput();       // hoje
+  preencherListaResponsaveis();
+  $('vinculoOverlay').classList.add('open');
+});
+
+$('formVinculo').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const botao = $('btnConfirmarVinculo');
+  const responsavel = responsaveis.find((r) => r.id === $('vResponsavel').value);
+  const inicio = dataDoInput($('vInicio').value);
+  const linha = formatarLinha($('vLinha').value);
+
+  const erros = [];
+  if (!responsavel) erros.push('Escolha o responsável na lista.');
+  if (!inicio) erros.push('Informe a data de entrega.');
+  else if (inicio > new Date()) erros.push('A data de entrega não pode ser no futuro.');
+  const rl = validarLinha(linha);
+  if (!rl.valido) erros.push(`Linha: ${rl.motivo}`);
+  if (erros.length) return mostrarErrosEm('errosVinculo', erros);
+
+  botao.disabled = true;
+  try {
+    await vincular({ celularId: editandoId, responsavel, linha, inicio, observacoes: $('vObs').value.trim() });
+    $('vinculoOverlay').classList.remove('open');
+    showToast(`Aparelho vinculado a ${responsavel.nome}.`);
+    // Atualiza a ficha aberta com o novo estado (sem esperar a lista recarregar).
+    $('fLinha').value = linha;
+    $('fStatus').value = 'em_uso';
+    mostrarVinculo({
+      id: editandoId, linha, status: 'em_uso',
+      responsavelAtual: { nome: responsavel.nome, setor: responsavel.setor, tipoVinculo: responsavel.tipoVinculo, desde: inicio }
+    });
+  } catch (erro) {
+    console.error(erro);
+    mostrarErrosEm('errosVinculo', [mensagemErroVinculo(erro)]);
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+// ── Abrir e confirmar a devolução ────────────────────────────
+$('btnDevolver').addEventListener('click', () => {
+  const c = celulares.find((x) => x.id === editandoId);
+  $('formDevolucao').reset();
+  $('errosDevolucao').hidden = true;
+  $('devolucaoResumo').textContent = c?.responsavelAtual
+    ? `${c.responsavelAtual.nome} está devolvendo o ${c.modelo}.`
+    : 'Devolução do aparelho.';
+  $('dFim').value = dataParaInput();
+  $('devolucaoOverlay').classList.add('open');
+});
+
+$('formDevolucao').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const botao = $('btnConfirmarDevolucao');
+  const fim = dataDoInput($('dFim').value);
+  if (!fim) return mostrarErrosEm('errosDevolucao', ['Informe a data da devolução.']);
+  if (fim > new Date()) return mostrarErrosEm('errosDevolucao', ['A data da devolução não pode ser no futuro.']);
+
+  botao.disabled = true;
+  try {
+    const novoStatus = $('dStatus').value;
+    await devolver({ celularId: editandoId, fim, novoStatus, observacoesDevolucao: $('dObs').value.trim() });
+    $('devolucaoOverlay').classList.remove('open');
+    showToast('Devolução registrada.');
+    $('fStatus').value = novoStatus;
+    mostrarVinculo({ id: editandoId, status: novoStatus, responsavelAtual: null });
+  } catch (erro) {
+    console.error(erro);
+    mostrarErrosEm('errosDevolucao', [mensagemErroVinculo(erro)]);
+  } finally {
+    botao.disabled = false;
+  }
+});
