@@ -22,6 +22,7 @@ import { validarIMEI, extrairTAC, formatarLinha, validarLinha, somenteDigitos } 
 import { abrirLeitor } from './scanner.js';
 import { aguardarAutorizacao, escapar, formatarData, dataDoInput, dataParaInput } from './comum.js';
 import { vincular, devolver, historicoDoCelular, celularTemHistorico, mensagemErroVinculo } from './vinculos.js';
+import { gerarTermo } from './termo.js';
 
 // ── Constantes ───────────────────────────────────────────────
 // Guardamos no banco um "código" curto (em_uso) e mostramos um rótulo bonito.
@@ -485,6 +486,7 @@ function mostrarVinculo(c) {
   }
   $('btnVincular').hidden = !!r || c.status === 'baixado';
   $('btnDevolver').hidden = !r;
+  $('btnGerarTermo').hidden = !r;
   carregarHistorico(c.id);
 }
 
@@ -608,6 +610,31 @@ $('formDevolucao').addEventListener('submit', async (e) => {
   } catch (erro) {
     console.error(erro);
     mostrarErrosEm('errosDevolucao', [mensagemErroVinculo(erro)]);
+  } finally {
+    botao.disabled = false;
+  }
+});
+
+// ============================================================
+//  9. TERMO DE RESPONSABILIDADE (.docx) — geração em termo.js
+// ============================================================
+$('btnGerarTermo').addEventListener('click', async () => {
+  const botao = $('btnGerarTermo');
+  const celular = celulares.find((c) => c.id === editandoId);
+  const respId = celular?.responsavelAtual?.id;
+  if (!respId) return showToast('Este aparelho não tem responsável vinculado.', 'error');
+
+  botao.disabled = true;
+  try {
+    // O CPF/CNPJ completo só é lido aqui, na hora de gerar o termo (LGPD: uso mínimo).
+    const snap = await getDoc(doc(db, 'responsaveis', respId));
+    if (!snap.exists()) throw new Error('Responsável não encontrado.');
+    // O termo usa os dados GRAVADOS do aparelho: salve antes se corrigiu algo no formulário.
+    const nome = await gerarTermo(celular, snap.data());
+    showToast(`Termo gerado: ${nome}`);
+  } catch (erro) {
+    console.error(erro);
+    showToast(erro.message || 'Não foi possível gerar o termo.', 'error');
   } finally {
     botao.disabled = false;
   }
