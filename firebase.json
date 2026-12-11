@@ -12,6 +12,9 @@
       ".venv/**",
       "venv/**",
       "python/**",
+      "scratch/**",
+      "public/**",
+      "tests/**",
       ".gemini/**",
       ".agents/**",
       "*.bat",
@@ -27,6 +30,12 @@
       "**/*.pyc",
       "**/build/**",
       "**/dist/**"
+    ],
+    "headers": [
+      {
+        "source": "sw.js",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      }
     ]
   }
 }

@@ -1,0 +1,25 @@
+{
+  "name": "Inventário TI — Bombas Diesel Bom Despacho",
+  "short_name": "Inventário TI",
+  "description": "Cadastro de celulares corporativos e equipamentos de TI.",
+  "start_url": "celulares.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0e14",
+  "theme_color": "#111827",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "img/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Cadastrar celular",
+      "short_name": "Novo celular",
+      "url": "celulares.html?novo=1",
+      "icons": [{ "src": "img/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
