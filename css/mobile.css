@@ -282,3 +282,28 @@
   .folha-etiquetas { padding: 0; gap: 2mm; border-radius: 0; }
   .etiqueta { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* ── Fase 5: importação por planilha ─────────────────────── */
+.bloco-importacao { padding: 16px; margin-bottom: 16px; }
+.bloco-importacao .escolha-tipo { margin-bottom: 8px; }
+.bloco-importacao input[type="file"] { padding: 12px; }
+.resumo-importacao { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+@media (min-width: 700px) { .resumo-importacao { grid-template-columns: repeat(4, 1fr); } }
+.resumo-importacao > div { background: var(--bg-tertiary); border-radius: var(--radius-sm); padding: 10px 12px; border-left: 4px solid var(--border-strong); }
+.resumo-importacao strong { display: block; font-size: 22px; }
+.resumo-importacao span { font-size: 12px; color: var(--text-muted); }
+.resumo-importacao .ok { border-left-color: var(--success); }
+.resumo-importacao .aviso { border-left-color: var(--warning); }
+.resumo-importacao .erro { border-left-color: var(--danger); }
+
+/* Tabela larga: rola de lado no celular em vez de espremer as colunas */
+.tabela-rolagem { overflow-x: auto; margin-top: 10px; max-height: 60vh; overflow-y: auto; }
+.tabela-previa { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tabela-previa th { position: sticky; top: 0; background: var(--bg-secondary); text-align: left; padding: 8px; white-space: nowrap; }
+.tabela-previa td { padding: 6px 8px; border-top: 1px solid var(--border-strong); vertical-align: top; }
+.tabela-previa tr.linha-erro td:nth-child(2) { color: var(--danger); font-weight: 700; }
+.tabela-previa tr.linha-aviso td:nth-child(2) { color: var(--warning); font-weight: 700; }
+.tabela-previa tr.linha-ok td:nth-child(2) { color: var(--success); font-weight: 700; }
+.tabela-previa .msgs { margin: 4px 0 0; padding-left: 16px; font-weight: 400; min-width: 220px; }
+.tabela-previa .msgs .erro { color: var(--danger); }
+.tabela-previa .msgs .aviso { color: var(--warning); }
