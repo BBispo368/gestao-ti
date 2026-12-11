@@ -24,7 +24,7 @@ try:
 except: pass
 
 # --- CONFIGURAÇÃO ---
-FIREBASE_API_KEY = "AIzaSyBgscAf7JfiiEwLNC2QC5HMLiWo_lKvMvI"
+FIREBASE_API_KEY = None # Será carregada do config.json
 BASE_URL = "https://firestore.googleapis.com/v1/projects/gestao-ti-bd/databases/(default)/documents"
 
 # Sessão persistente para economia de recursos
@@ -104,7 +104,12 @@ def _get_mac_via_ipconfig():
                 return mac_candidate
     except:
         pass
-    return None
+def get_config_path(filename):
+    if getattr(sys, 'frozen', False):
+        dir_path = os.path.dirname(sys.executable)
+    else:
+        dir_path = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(dir_path, filename)
 
 def get_mac_robusto():
     """
@@ -118,6 +123,20 @@ def get_mac_robusto():
         if mac:
             return mac
     return "MAC-DESCONHECIDO"
+
+def _load_saved_mac():
+    """Tenta carregar último MAC salvo em device_config.json (se existir)."""
+    try:
+        cfg_path = get_config_path("device_config.json")
+        if os.path.exists(cfg_path):
+            with open(cfg_path, 'r') as f:
+                data = json.load(f)
+                mac = data.get('mac')
+                if mac and _is_valid_mac(mac):
+                    return _normalize_mac(mac)
+    except:
+        pass
+    return None
 
 def verificar_internet(timeout=5):
     """Verifica se há conexão estável (sem depender de HTTP)."""
@@ -146,6 +165,11 @@ class LoginScreenLite(tk.Tk):
         # Captura MAC e hostname ANTES de qualquer checagem de rede
         # usando método robusto que funciona mesmo offline
         self.mac = get_mac_robusto()
+        # Se o adaptador retornou um MAC inválido (ex.: 00:00:..), tentar usar último MAC salvo
+        if not _is_valid_mac(self.mac):
+            saved = _load_saved_mac()
+            if saved:
+                self.mac = saved
         self.hostname = socket.gethostname()
         self.equipamento_id = None
         self.logged_user = None
@@ -261,30 +285,112 @@ class LoginScreenLite(tk.Tk):
 
     def check_device_registration(self):
         try:
-            # Query por MAC
-            url = f"{BASE_URL}:runQuery?key={FIREBASE_API_KEY}"
-            query = {
-                "structuredQuery": {
-                    "from": [{"collectionId": "equipamentos"}],
-                    "where": {
-                        "fieldFilter": {
-                            "field": {"fieldPath": "mac_address"},
-                            "op": "EQUAL",
-                            "value": {"stringValue": self.mac}
-                        }
-                    },
-                    "limit": 1
-                }
-            }
-            response = http.post(url, json=query, timeout=5)
-            results = response.json()
+            config_path = get_config_path("device_config.json")
+            device_id = None
             
-            if results and 'document' in results[0]:
-                doc = results[0]['document']
+            # 1. Tentar ler do arquivo de configuracao local
+            if os.path.exists(config_path):
+                try:
+                    with open(config_path, "r") as f:
+                        cfg_data = json.load(f)
+                        device_id = cfg_data.get("equipamento_id")
+                except:
+                    pass
+            
+            doc = None
+            
+            # 2. Se temos o ID local, buscar direto no Firestore
+            if device_id:
+                try:
+                    url = f"{BASE_URL}/equipamentos/{device_id}?key={FIREBASE_API_KEY}"
+                    response = http.get(url, timeout=5)
+                    if response.status_code == 200:
+                        doc = response.json()
+                    elif response.status_code == 404:
+                        device_id = None
+                    else:
+                        response.raise_for_status()
+                except Exception as e:
+                    if hasattr(e, 'response') and e.response is not None and e.response.status_code == 404:
+                        device_id = None
+                    else:
+                        raise e
+            
+            # 3. Se nao encontrou pelo ID local, buscar por MAC
+            if not doc:
+                url_query = f"{BASE_URL}:runQuery?key={FIREBASE_API_KEY}"
+                query = {
+                    "structuredQuery": {
+                        "from": [{"collectionId": "equipamentos"}],
+                        "where": {
+                            "fieldFilter": {
+                                "field": {"fieldPath": "mac_address"},
+                                "op": "EQUAL",
+                                "value": {"stringValue": self.mac}
+                            }
+                        },
+                        "limit": 1
+                    }
+                }
+                response = http.post(url_query, json=query, timeout=5)
+                if response.status_code == 200:
+                    results = response.json()
+                    if results and 'document' in results[0]:
+                        doc = results[0]['document']
+                else:
+                    print(f"Erro ao buscar MAC no Firestore (HTTP {response.status_code}): {response.text}")
+                    response.raise_for_status()
+            
+            # 4. Se nao encontrou por MAC, buscar por Hostname (nome_pc)
+            if not doc:
+                url_query = f"{BASE_URL}:runQuery?key={FIREBASE_API_KEY}"
+                query = {
+                    "structuredQuery": {
+                        "from": [{"collectionId": "equipamentos"}],
+                        "where": {
+                            "fieldFilter": {
+                                "field": {"fieldPath": "nome_pc"},
+                                "op": "EQUAL",
+                                "value": {"stringValue": self.hostname}
+                            }
+                        },
+                        "limit": 1
+                    }
+                }
+                response = http.post(url_query, json=query, timeout=5)
+                if response.status_code == 200:
+                    results = response.json()
+                    if results and 'document' in results[0]:
+                        doc = results[0]['document']
+                        # Se achou por Hostname, vamos atualizar o mac_address no Firestore
+                        temp_id = doc['name'].split('/')[-1]
+                        try:
+                            now = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+                            update_url = f"{BASE_URL}/equipamentos/{temp_id}?updateMask.fieldPaths=mac_address&updateMask.fieldPaths=data_atualizacao&key={FIREBASE_API_KEY}"
+                            patch_resp = http.patch(update_url, json={"fields": {"mac_address": {"stringValue": self.mac}, "data_atualizacao": {"timestampValue": now}}}, timeout=5)
+                            patch_resp.raise_for_status()
+                        except Exception as patch_err:
+                            print(f"Erro ao atualizar MAC por Hostname: {patch_err}")
+                else:
+                    print(f"Erro ao buscar Hostname no Firestore (HTTP {response.status_code}): {response.text}")
+                    response.raise_for_status()
+            
+            # 5. Processar o documento encontrado
+            if doc:
                 self.equipamento_id = doc['name'].split('/')[-1]
+                
+                # Salvar localmente o ID correto
+                try:
+                    with open(config_path, "w") as f:
+                        json.dump({"equipamento_id": self.equipamento_id, "mac": self.mac}, f)
+                except:
+                    pass
+                
                 self.after(0, lambda: self.btn_acessar.config(state="normal", text="LIBERAR COMPUTADOR"))
             else:
+                # Nao encontrado em nenhum fallback -> Auto-cadastro
                 self._auto_register()
+                
         except Exception as e:
             self.after(0, lambda: self.btn_acessar.config(state="normal", text="LIBERAR (OFFLINE)", bg="#f59e0b"))
 
@@ -301,9 +407,18 @@ class LoginScreenLite(tk.Tk):
                 "data_cadastro": {"timestampValue": now}
             }}
             response = requests.post(url, json=payload, timeout=5)
+            response.raise_for_status()
             res_data = response.json()
             if 'name' in res_data:
                 self.equipamento_id = res_data['name'].split('/')[-1]
+                
+                # Salvar localmente o ID correto
+                config_path = get_config_path("device_config.json")
+                try:
+                    with open(config_path, "w") as f:
+                        json.dump({"equipamento_id": self.equipamento_id, "mac": self.mac}, f)
+                except:
+                    pass
                 
                 # Registra evento de Ativação no Histórico
                 try:
@@ -340,16 +455,18 @@ class LoginScreenLite(tk.Tk):
             try:
                 now = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
                 # Atualiza Equipamento
-                update_url = f"{BASE_URL}/equipamentos/{self.equipamento_id}?updateMask.fieldPaths=status&updateMask.fieldPaths=usuario_atual&updateMask.fieldPaths=setor_atual&key={FIREBASE_API_KEY}"
-                http.patch(update_url, json={"fields": {
+                update_url = f"{BASE_URL}/equipamentos/{self.equipamento_id}?updateMask.fieldPaths=status&updateMask.fieldPaths=usuario_atual&updateMask.fieldPaths=setor_atual&updateMask.fieldPaths=data_ultima_ativacao&key={FIREBASE_API_KEY}"
+                patch_resp = http.patch(update_url, json={"fields": {
                     "status": {"stringValue": "Em Uso"},
                     "usuario_atual": {"stringValue": nome},
-                    "setor_atual": {"stringValue": setor}
+                    "setor_atual": {"stringValue": setor},
+                    "data_ultima_ativacao": {"timestampValue": now}
                 }}, timeout=5)
+                patch_resp.raise_for_status()
                 
                 # Log
                 mov_url = f"{BASE_URL}/movimentacoes?key={FIREBASE_API_KEY}"
-                requests.post(mov_url, json={"fields": {
+                post_resp = requests.post(mov_url, json={"fields": {
                     "equipamento_id": {"stringValue": self.equipamento_id},
                     "nome_pc": {"stringValue": self.hostname},
                     "mac_address": {"stringValue": self.mac},
@@ -359,6 +476,7 @@ class LoginScreenLite(tk.Tk):
                     "timestamp": {"timestampValue": now},
                     "origem": {"stringValue": "script_lite_win7"}
                 }}, timeout=5)
+                post_resp.raise_for_status()
                 
                 messagebox.showinfo("Sucesso", "Acesso liberado! Bom trabalho.")
                 
@@ -448,11 +566,16 @@ del "%~f0"
         except: pass
 
 if __name__ == "__main__":
+    api_key = None
     # Tenta ler a key de um arquivo se existir
     if os.path.exists("config.json"):
         with open("config.json", "r") as f:
             cfg = json.load(f)
-            FIREBASE_API_KEY = cfg.get("api_key", FIREBASE_API_KEY)
-            
-    app = LoginScreenLite()
-    app.mainloop()
+            api_key = cfg.get("api_key")
+    
+    if not api_key:
+        messagebox.showerror("Erro de Configuração", "A chave de API do Firebase (api_key) não foi encontrada no arquivo config.json.")
+    else:
+        FIREBASE_API_KEY = api_key
+        app = LoginScreenLite()
+        app.mainloop()

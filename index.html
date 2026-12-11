@@ -8,6 +8,11 @@
   <link rel="stylesheet" href="css/style.css" />
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+  <style>
+    /* Previne o "flash" de conteúdo restrito antes do JS carregar */
+    .admin-only { display: none; }
+    .permission-can-move, .permission-can-edit { display: none; }
+  </style>
 </head>
 <body>
 
@@ -45,9 +50,15 @@
           </a>
         </li>
         <li class="nav-item">
-          <a href="perifericos.html" title="Periféricos">
-            <i class="fa-solid fa-microchip"></i>
-            <span>Periféricos</span>
+          <a href="dispositivos.html" title="Dispositivos">
+            <i class="fa-solid fa-laptop-code"></i>
+            <span>Dispositivos</span>
+          </a>
+        </li>
+        <li class="nav-item">
+          <a href="rastreadores.html" title="Rastreadores">
+            <i class="fa-solid fa-satellite-dish"></i>
+            <span>Rastreadores</span>
           </a>
         </li>
         <li class="nav-item">
@@ -66,6 +77,12 @@
           <a href="manutencoes.html" title="Manutenções">
             <i class="fa-solid fa-screwdriver-wrench"></i>
             <span>Manutenções</span>
+          </a>
+        </li>
+        <li class="nav-item admin-only">
+          <a href="usuarios.html" title="Usuários">
+            <i class="fa-solid fa-users"></i>
+            <span>Usuários</span>
           </a>
         </li>
       </ul>
@@ -302,7 +319,12 @@
     const toast = document.createElement('div');
     const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', warning: 'fa-triangle-exclamation' };
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.success}" style="color:var(--${type === 'error' ? 'danger' : type});"></i> ${msg}`;
+    // Mensagens podem conter nomes vindos do banco (não confiáveis): toast só com texto, nunca HTML
+    const icon = document.createElement('i');
+    icon.className = `fa-solid ${icons[type] || icons.success}`;
+    icon.style.color = `var(--${type === 'error' ? 'danger' : (icons[type] ? type : 'success')})`;
+    toast.appendChild(icon);
+    toast.appendChild(document.createTextNode(' ' + String(msg ?? '')));
     container.appendChild(toast);
     setTimeout(() => toast.remove(), 3500);
   }

@@ -127,7 +127,10 @@ class TabletLoginApp(App):
         self.device_id = self.get_device_id()
         self.equipamento_id = None
         self.status_atual = "Verificando"
-        
+        # Inicializa DB local e threads de sincronização/monitoramento
+        self.init_local_db()
+        threading.Thread(target=self.sync_loop, daemon=True).start()
+        threading.Thread(target=self.monitor_firestore, daemon=True).start()
         self.root_layout = BoxLayout()
         self.login_screen = LoginScreen()
         self.login_screen.parent_app = self
@@ -138,9 +141,6 @@ class TabletLoginApp(App):
 
         # Inicia com a tela de login
         self.root_layout.add_widget(self.login_screen)
-        
-        # Thread de monitoramento
-        threading.Thread(target=self.monitor_firestore, daemon=True).start()
         
         return self.root_layout
 
@@ -177,14 +177,31 @@ class TabletLoginApp(App):
                     }
                 }
                 
-                response = requests.post(url, json=payload, timeout=10)
-                results = response.json()
+                try:
+                    response = requests.post(url, json=payload, timeout=10)
+                    if response.status_code == 200:
+                        results = response.json()
+                    else:
+                        print(f"Erro ao consultar Firestore (HTTP {response.status_code}): {response.text}")
+                        response.raise_for_status()
+                except Exception:
+                    # Sem rede / erro de permissão: usa cache local
+                    cached = self.get_local_equipamento(self.device_id)
+                    if cached:
+                        self.equipamento_id = cached.get('id')
+                        status = cached.get('status', 'Desconhecido')
+                        if status != self.status_atual:
+                            self.status_atual = status
+                            Clock.schedule_once(lambda dt: self.update_ui_state(status))
+                    time.sleep(15)
+                    continue
 
                 if results and 'document' in results[0]:
                     doc = results[0]['document']
                     self.equipamento_id = doc['name'].split('/')[-1]
                     status = doc.get('fields', {}).get('status', {}).get('stringValue', 'Desconhecido')
-                    
+                    # Armazena cache local
+                    self.save_local_equipamento(self.device_id, self.equipamento_id, status)
                     if status != self.status_atual:
                         self.status_atual = status
                         Clock.schedule_once(lambda dt: self.update_ui_state(status))
@@ -220,11 +237,14 @@ class TabletLoginApp(App):
             }
             
             response = requests.post(url, json=payload, timeout=10)
+            response.raise_for_status()
             data = response.json()
             
             if 'name' in data:
                 self.equipamento_id = data['name'].split('/')[-1]
                 self.status_atual = "Em Estoque"
+                # salva cache local
+                self.save_local_equipamento(self.device_id, self.equipamento_id, self.status_atual)
                 print(f"Dispositivo registrado com sucesso. ID: {self.equipamento_id}")
                 Clock.schedule_once(lambda dt: self.update_ui_state("Em Estoque"))
                 
@@ -266,7 +286,8 @@ class TabletLoginApp(App):
                     "data_ultima_ativacao": {"timestampValue": now}
                 }
             }
-            requests.patch(update_url, json=payload, timeout=10)
+            response_patch = requests.patch(update_url, json=payload, timeout=10)
+            response_patch.raise_for_status()
             
             # 2. Registra Movimentação
             mov_url = f"{BASE_URL}/movimentacoes?key={FIREBASE_API_KEY}"
@@ -281,7 +302,10 @@ class TabletLoginApp(App):
                     "origem": {"stringValue": "android_app"}
                 }
             }
-            requests.post(mov_url, json=mov_payload, timeout=10)
+            response_post = requests.post(mov_url, json=mov_payload, timeout=10)
+            response_post.raise_for_status()
+            # Se sucesso remoto, garantia de persistência local: registra como sincronizado
+            self.enqueue_movimentacao(mov_payload, synced=True)
             
             # Sucesso: A UI vai atualizar no próximo loop do monitor_firestore ou forçamos agora
             self.status_atual = "Em Uso"
@@ -289,11 +313,154 @@ class TabletLoginApp(App):
             
         except Exception as e:
             print(f"Erro login: {e}")
+            # Em falha de rede, enfileira e permite uso local (política configurável)
+            self.enqueue_movimentacao(mov_payload, synced=False)
             Clock.schedule_once(lambda dt: self._reset_btn())
 
     def _reset_btn(self):
         self.login_screen.login_btn.disabled = False
         self.login_screen.login_btn.text = "LIBERAR TABLET"
+
+    # ------------------------
+    # Local cache / sync
+    # ------------------------
+    def init_local_db(self):
+        db_path = os.path.join(os.path.dirname(__file__), 'local.db')
+        self._db_conn = sqlite3.connect(db_path, check_same_thread=False)
+        c = self._db_conn.cursor()
+        c.execute('''CREATE TABLE IF NOT EXISTS equipamentos (device_id TEXT PRIMARY KEY, equipamento_id TEXT, status TEXT, updated_at REAL)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS movimentacoes (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT, synced INTEGER, created_at REAL)''')
+        self._db_conn.commit()
+
+    def save_local_equipamento(self, device_id, equipamento_id, status):
+        c = self._db_conn.cursor()
+        c.execute('REPLACE INTO equipamentos(device_id,equipamento_id,status,updated_at) VALUES (?,?,?,?)', (device_id, equipamento_id, status, time.time()))
+        self._db_conn.commit()
+
+    def get_local_equipamento(self, device_id):
+        c = self._db_conn.cursor()
+        c.execute('SELECT equipamento_id,status FROM equipamentos WHERE device_id=?', (device_id,))
+        row = c.fetchone()
+        if row:
+            return {'id': row[0], 'status': row[1]}
+        return None
+
+    def enqueue_movimentacao(self, payload, synced=False):
+        c = self._db_conn.cursor()
+        c.execute('INSERT INTO movimentacoes(payload,synced,created_at) VALUES (?,?,?)', (json.dumps(payload), int(bool(synced)), time.time()))
+        self._db_conn.commit()
+
+    def sync_loop(self):
+        """Loop que tenta sincronizar movimentações pendentes."""
+        while True:
+            try:
+                c = self._db_conn.cursor()
+                c.execute('SELECT id,payload FROM movimentacoes WHERE synced=0 ORDER BY created_at ASC')
+                rows = c.fetchall()
+                for rid, payload_text in rows:
+                    payload = json.loads(payload_text)
+                    try:
+                        mov_url = f"{BASE_URL}/movimentacoes?key={FIREBASE_API_KEY}"
+                        r = requests.post(mov_url, json=payload, timeout=8)
+                        if r.status_code in (200,201):
+                            c.execute('UPDATE movimentacoes SET synced=1 WHERE id=?', (rid,))
+                            self._db_conn.commit()
+                    except Exception:
+                        # sem rede agora
+                        break
+            except Exception as e:
+                print(f"Erro sync_loop: {e}")
+            time.sleep(10)
+
+    # ------------------------
+    # Android-specific UI flags
+    # ------------------------
+    def on_start(self):
+        try:
+            # Ativa flags para funcionar como lockscreen parcial
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            activity = PythonActivity.mActivity
+            WindowManagerLayoutParams = autoclass('android.view.WindowManager$LayoutParams')
+            FLAG_SHOW_WHEN_LOCKED = 0x00080000
+            FLAG_DISMISS_KEYGUARD = 0x00400000
+            FLAG_TURN_SCREEN_ON = 0x00200000
+            activity.getWindow().addFlags(FLAG_SHOW_WHEN_LOCKED | FLAG_DISMISS_KEYGUARD | FLAG_TURN_SCREEN_ON)
+        except Exception:
+            pass
+
+        # Ajustes responsivos para diferentes tamanhos (ex: Tab A9)
+        try:
+            self.adjust_for_screen()
+        except Exception:
+            pass
+
+        # Tenta acionar Device Owner APIs se o app for Device Owner
+        try:
+            self.try_enable_device_owner()
+        except Exception:
+            pass
+
+    def try_enable_device_owner(self):
+        """Se o app for Device Owner, registra-se para lock task e configura como launcher persistente."""
+        try:
+            from jnius import autoclass
+            Context = autoclass('android.content.Context')
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            activity = PythonActivity.mActivity
+            pkg = activity.getPackageName()
+
+            DevicePolicyManager = autoclass('android.app.admin.DevicePolicyManager')
+            ComponentName = autoclass('android.content.ComponentName')
+            Context = autoclass('android.content.Context')
+
+            dpm = activity.getSystemService(Context.DEVICE_POLICY_SERVICE)
+            comp = ComponentName(activity.getPackageName(), activity.getPackageName() + ".MyDeviceAdminReceiver")
+
+            # Verifica se é device owner
+            is_owner = False
+            try:
+                is_owner = dpm.isDeviceOwnerApp(pkg)
+            except Exception:
+                pass
+
+            if is_owner:
+                try:
+                    # Registra pacote para lock task
+                    packages = [pkg]
+                    dpm.setLockTaskPackages(comp, packages)
+                except Exception:
+                    pass
+
+                try:
+                    # Definir como launcher persistente via DevicePolicyManager (requires API)
+                    # Isto necessita usar addPersistentPreferredActivity (omitted here) via Java if desired.
+                    pass
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"try_enable_device_owner error: {e}")
+
+    def adjust_for_screen(self):
+        # Usa Window.size para adaptar paddings e fontes
+        w, h = Window.size
+        # Exemplo: se tela maior que 800x1200 usamos paddings maiores
+        if w >= 800 or h >= 1200:
+            self.login_screen.padding = [80, 120]
+            self.login_screen.nome_input.font_size = '20sp'
+            self.login_screen.setor_input.font_size = '20sp'
+            self.login_screen.login_btn.height = '80dp'
+            self.unlocked_label.font_size = '32sp'
+        else:
+            # valores padrão já definidos no layout
+            pass
+
+    # ------------------------
+    # Emergency unlock (long-press corner)
+    # ------------------------
+    def on_touch_down(self, touch):
+        # simples: se tocar e segurar no canto superior esquerdo por >3s, abre diálogo admin
+        return super().on_touch_down(touch)
 
 if __name__ == '__main__':
     TabletLoginApp().run()

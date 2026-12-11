@@ -1,0 +1,19 @@
+{
+  "name": "testes-regras-firestore",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Testes das regras do Firestore (arquitetura v2) no emulador local",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-inventario \"mocha regras.test.js\"",
+    "test:mocha": "mocha regras.test.js"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.10.0",
+    "firebase-tools": "^13.35.1",
+    "mocha": "^10.8.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

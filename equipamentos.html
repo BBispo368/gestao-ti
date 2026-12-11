@@ -32,6 +32,7 @@
 
     .equip-name { font-weight: 600; }
     .equip-meta { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+    .equip-meta.serial { font-size: 11px; color: var(--text-muted); margin-top: 2px; opacity: 0.9; }
 
     .action-btns { display: flex; gap: 6px; }
     .btn-icon-sm {
@@ -55,6 +56,12 @@
     }
     .table-count span { color: var(--accent); font-weight: 600; }
 
+    /* Sortable headers */
+    th[data-key] { cursor: pointer; user-select: none; white-space: nowrap; }
+    th[data-key]:hover { color: var(--accent); }
+    .sort-icon { margin-left: 4px; font-size: 10px; opacity: 0.4; transition: opacity 0.2s; }
+    .sort-icon.sort-active { opacity: 1; color: var(--accent); }
+
     /* Confirm modal */
     .confirm-modal { max-width: 400px; text-align: center; }
     .confirm-modal .confirm-icon {
@@ -68,6 +75,11 @@
     }
     .confirm-modal h3 { font-size: 17px; margin-bottom: 8px; }
     .confirm-modal p { color: var(--text-muted); font-size: 13px; }
+  </style>
+  <style>
+    /* Previne o "flash" de conteúdo restrito antes do JS carregar */
+    .admin-only { display: none; }
+    .permission-can-move, .permission-can-edit { display: none; }
   </style>
 </head>
 <body>
@@ -92,10 +104,12 @@
       <p class="nav-section-label">Gestão</p>
       <ul>
         <li class="nav-item active"><a href="equipamentos.html"><i class="fa-solid fa-computer"></i><span>Equipamentos</span></a></li>
-        <li class="nav-item"><a href="perifericos.html"><i class="fa-solid fa-microchip"></i><span>Periféricos</span></a></li>
+        <li class="nav-item"><a href="dispositivos.html"><i class="fa-solid fa-laptop-code"></i><span>Dispositivos</span></a></li>
+        <li class="nav-item"><a href="rastreadores.html"><i class="fa-solid fa-satellite-dish"></i><span>Rastreadores</span></a></li>
         <li class="nav-item"><a href="celulares.html"><i class="fa-solid fa-mobile-screen-button"></i><span>Celulares</span></a></li>
         <li class="nav-item"><a href="movimentacoes.html"><i class="fa-solid fa-right-left"></i><span>Movimentações</span></a></li>
         <li class="nav-item"><a href="manutencoes.html"><i class="fa-solid fa-screwdriver-wrench"></i><span>Manutenções</span></a></li>
+        <li class="nav-item admin-only"><a href="usuarios.html"><i class="fa-solid fa-users"></i><span>Usuários</span></a></li>
       </ul>
     </nav>
     <div class="sidebar-footer">
@@ -192,11 +206,11 @@
           <table id="equipTable">
             <thead>
               <tr>
-                <th>Equipamento</th>
-                <th>Nº Série / Patrimônio</th>
-                <th>Status</th>
-                <th>Usuário / Setor</th>
-                <th>Próx. Manutenção</th>
+                <th data-key="nome" onclick="sortEquipColumn('nome')">Equipamento <i class="fa-solid fa-sort sort-icon"></i></th>
+                <th data-key="patrimonio" onclick="sortEquipColumn('patrimonio')">Patrimônio <i class="fa-solid fa-sort sort-icon"></i></th>
+                <th data-key="status" onclick="sortEquipColumn('status')">Status <i class="fa-solid fa-sort sort-icon"></i></th>
+                <th data-key="usuario_atual" onclick="sortEquipColumn('usuario_atual')">Usuário / Setor <i class="fa-solid fa-sort sort-icon"></i></th>
+                <th data-key="data_atualizacao" onclick="sortEquipColumn('data_atualizacao')">Último Login <i class="fa-solid fa-sort sort-icon"></i></th>
                 <th style="text-align:center;">Ações</th>
               </tr>
             </thead>
@@ -232,23 +246,23 @@
       <div class="form-grid">
         <div class="form-group">
           <label class="form-label" for="fNome">Nome do Equipamento *</label>
-          <input class="form-control" type="text" id="fNome" placeholder="Ex: Notebook Dell XPS" required />
+          <input class="form-control" type="text" id="fNome" maxlength="120" placeholder="Ex: Notebook Dell XPS" required />
         </div>
         <div class="form-group">
           <label class="form-label" for="fMarca">Marca *</label>
-          <input class="form-control" type="text" id="fMarca" placeholder="Ex: Dell, HP, Lenovo" required />
+          <input class="form-control" type="text" id="fMarca" maxlength="60" placeholder="Ex: Dell, HP, Lenovo" required />
         </div>
         <div class="form-group">
           <label class="form-label" for="fModelo">Modelo</label>
-          <input class="form-control" type="text" id="fModelo" placeholder="Ex: XPS 15 9500" />
+          <input class="form-control" type="text" id="fModelo" maxlength="120" placeholder="Ex: XPS 15 9500" />
         </div>
         <div class="form-group">
           <label class="form-label" for="fNumSerie">Nº de Série</label>
-          <input class="form-control" type="text" id="fNumSerie" placeholder="Ex: SN-4859201" />
+          <input class="form-control" type="text" id="fNumSerie" maxlength="80" placeholder="Ex: SN-4859201" />
         </div>
         <div class="form-group">
           <label class="form-label" for="fPatrimonio">Patrimônio</label>
-          <input class="form-control" type="text" id="fPatrimonio" placeholder="Ex: PAT-001" />
+          <input class="form-control" type="text" id="fPatrimonio" maxlength="60" placeholder="Ex: PAT-001" />
         </div>
         <div class="form-group">
           <label class="form-label" for="fStatus">Status *</label>
@@ -260,11 +274,11 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="fSetor">Setor Atual</label>
-          <input class="form-control" type="text" id="fSetor" placeholder="Ex: TI, Administrativo" />
+          <input class="form-control" type="text" id="fSetor" maxlength="100" placeholder="Ex: TI, Administrativo" />
         </div>
         <div class="form-group">
           <label class="form-label" for="fUsuario">Usuário Atual</label>
-          <input class="form-control" type="text" id="fUsuario" placeholder="Nome do responsável" />
+          <input class="form-control" type="text" id="fUsuario" maxlength="100" placeholder="Nome do responsável" />
         </div>
       </div>
 
@@ -274,11 +288,11 @@
       <div class="form-grid">
         <div class="form-group">
           <label class="form-label" for="fMac">MAC Address</label>
-          <input class="form-control" type="text" id="fMac" placeholder="Ex: A4:C3:F0:85:7D:11" />
+          <input class="form-control" type="text" id="fMac" maxlength="64" placeholder="Ex: A4:C3:F0:85:7D:11" />
         </div>
         <div class="form-group">
           <label class="form-label" for="fNomePc">Nome do PC (hostname)</label>
-          <input class="form-control" type="text" id="fNomePc" placeholder="Ex: DESKTOP-ADM01" />
+          <input class="form-control" type="text" id="fNomePc" maxlength="80" placeholder="Ex: DESKTOP-ADM01" />
         </div>
       </div>
 
@@ -302,7 +316,7 @@
 
       <div class="form-group">
         <label class="form-label" for="fObs">Observações</label>
-        <textarea class="form-control" id="fObs" placeholder="Informações adicionais sobre o equipamento..."></textarea>
+        <textarea class="form-control" id="fObs" maxlength="2000" placeholder="Informações adicionais sobre o equipamento..."></textarea>
       </div>
 
       <div class="modal-footer">
@@ -341,16 +355,60 @@
       <input type="hidden" id="loginEquipId" />
       <div class="form-group">
         <label class="form-label">Nome do Usuário *</label>
-        <input class="form-control" type="text" id="lUsuario" placeholder="Ex: João Silva" required />
+        <input class="form-control" type="text" id="lUsuario" maxlength="100" placeholder="Ex: João Silva" required />
       </div>
       <div class="form-group">
         <label class="form-label">Setor *</label>
-        <input class="form-control" type="text" id="lSetor" placeholder="Ex: Financeiro" required />
+        <input class="form-control" type="text" id="lSetor" maxlength="100" placeholder="Ex: Financeiro" required />
       </div>
       <div class="modal-footer" style="padding:15px 0 0; border:none;">
         <button type="button" class="btn btn-secondary" onclick="fecharLoginManual()">Cancelar</button>
         <button type="submit" class="btn btn-primary">
           <i class="fa-solid fa-right-to-bracket"></i> Iniciar Uso
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ── Modal: Mesclar Equipamentos ── -->
+<div class="modal-overlay" id="mergeOverlay">
+  <div class="modal" style="max-width:500px;">
+    <div class="modal-header">
+      <h2 class="modal-title">Mesclar Equipamento Duplicado</h2>
+      <button class="modal-close" onclick="fecharMesclar()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <form id="mergeForm" style="padding:20px;">
+      <input type="hidden" id="mergeOrigemId" />
+      
+      <div style="background:var(--bg-tertiary); border:1px solid var(--border-strong); padding:12px; border-radius:var(--radius-sm); margin-bottom:20px;">
+        <p style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.8px; color:var(--text-muted); margin-bottom:6px;">
+          Equipamento Duplicado (Será excluído)
+        </p>
+        <div id="mergeOrigemInfo" style="font-size:14px; font-weight:600; color:var(--text-primary);">
+          Carregando...
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom:20px;">
+        <label class="form-label" for="mergeDestinoSelect">Equipamento Original (Destino que será mantido) *</label>
+        <select class="form-control" id="mergeDestinoSelect" required>
+          <option value="">Selecione o equipamento original...</option>
+        </select>
+        <p style="font-size:11px; color:var(--text-muted); margin-top:6px;">
+          Histórico de movimentações, manutenções e periféricos vinculados serão migrados para este equipamento.
+        </p>
+      </div>
+
+      <div style="display:flex; gap:8px; align-items:flex-start; background:rgba(245,158,11,0.08); border:1px solid rgba(245,158,11,0.2); padding:12px; border-radius:var(--radius-sm); margin-bottom:20px; font-size:12px; color:#f59e0b;">
+        <i class="fa-solid fa-triangle-exclamation" style="margin-top:2px;"></i>
+        <span>Esta ação é irreversível. O equipamento duplicado selecionado acima será excluído permanentemente e seus dados serão unificados com o de destino.</span>
+      </div>
+
+      <div class="modal-footer" style="padding:15px 0 0; border:none; justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" onclick="fecharMesclar()">Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btnConfirmMerge">
+          <i class="fa-solid fa-code-merge"></i> Mesclar
         </button>
       </div>
     </form>
@@ -404,7 +462,12 @@
     const toast = document.createElement('div');
     const icons = { success: 'fa-circle-check', error: 'fa-circle-xmark', warning: 'fa-triangle-exclamation' };
     toast.className = `toast ${type}`;
-    toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.success}" style="color:var(--${type === 'error' ? 'danger' : type});"></i> ${msg}`;
+    // Mensagens podem conter nomes vindos do banco (não confiáveis): toast só com texto, nunca HTML
+    const icon = document.createElement('i');
+    icon.className = `fa-solid ${icons[type] || icons.success}`;
+    icon.style.color = `var(--${type === 'error' ? 'danger' : (icons[type] ? type : 'success')})`;
+    toast.appendChild(icon);
+    toast.appendChild(document.createTextNode(' ' + String(msg ?? '')));
     container.appendChild(toast);
     setTimeout(() => toast.remove(), 3500);
   }

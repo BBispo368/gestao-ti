@@ -338,15 +338,26 @@ input, select, textarea { font-family: inherit; }
   50% { opacity: 0.5; }
 }
 
+/* Pulso do alerta vencido: anima só opacity/transform de um pseudo-elemento (composição na GPU).
+   Antes animava box-shadow, o que redesenhava a área a cada quadro. */
 @keyframes pulse-danger {
-  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
-  70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+  0%   { opacity: 0.7; transform: scale(1); }
+  70%  { opacity: 0;   transform: scale(1.04, 1.25); }
+  100% { opacity: 0;   transform: scale(1.04, 1.25); }
 }
 
 .pulse-danger {
-  animation: pulse-danger 2s infinite;
+  position: relative;
   border: 1px solid var(--danger) !important;
+}
+.pulse-danger::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.45);
+  pointer-events: none;
+  animation: pulse-danger 2s infinite;
 }
 
 /* ── Main Content ── */
@@ -638,10 +649,12 @@ textarea.form-control { resize: vertical; min-height: 80px; }
 .chart-container { position: relative; height: 280px; }
 
 /* ── Modal ── */
+/* Sem backdrop-filter: cada overlay (mesmo fechado) mantinha um blur de tela cheia e, aberto,
+   desfocava a página inteira a cada quadro, travando a tela. O fundo um pouco mais escuro
+   compensa a falta do blur. (Não usar visibility aqui: quebra o focus() logo após abrir.) */
 .modal-overlay {
   position: fixed; inset: 0;
-  background: rgba(0,0,0,0.7);
-  backdrop-filter: blur(4px);
+  background: rgba(0,0,0,0.75);
   z-index: 200;
   display: flex; align-items: center; justify-content: center;
   padding: 20px;
@@ -798,4 +811,39 @@ textarea.form-control { resize: vertical; min-height: 80px; }
   .main-content { padding: 16px; }
   .kpi-grid { grid-template-columns: 1fr; }
   .page-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+}
+
+/* ── Dispositivos (dispositivos.html) ── */
+.disp-selos { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.disp-selo { font-size: 9px; padding: 2px 7px; letter-spacing: .3px; }
+.disp-recursos { display: flex; flex-direction: column; gap: 2px; font-size: 12px; white-space: nowrap; }
+.disp-recursos i { width: 14px; color: var(--text-muted); margin-right: 4px; }
+.disp-alerta, .disp-alerta i { color: var(--danger) !important; font-weight: 600; }
+.disp-rustdesk { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.disp-rustdesk:hover { text-decoration: underline; }
+.disp-legado { margin-bottom: 20px; }
+.disp-legado-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+.disp-legado-switch { display: flex; align-items: center; gap: 10px; }
+.disp-legado .switch { position: relative; display: inline-block; width: 46px; height: 24px; }
+.disp-legado .switch input { opacity: 0; width: 0; height: 0; }
+.disp-legado .slider { position: absolute; cursor: pointer; inset: 0; background: var(--border-strong); transition: .2s; border-radius: 999px; }
+.disp-legado .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background: white; transition: .2s; border-radius: 50%; }
+.disp-legado input:checked + .slider { background: var(--warning); }
+.disp-legado input:checked + .slider:before { transform: translateX(22px); }
+.disp-legado input:disabled + .slider { opacity: .5; cursor: not-allowed; }
+.disp-info-box { background: var(--bg-tertiary); border: 1px solid var(--border-strong); padding: 12px; border-radius: var(--radius-sm); margin-bottom: 18px; }
+.disp-info-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; color: var(--text-muted); margin-bottom: 6px; }
+.btn-icon-sm.ok:hover { background: var(--success-light); color: var(--success); border-color: var(--success); }
+.btn-icon-sm.warn:hover { background: var(--warning-light); color: var(--warning); border-color: var(--warning); }
+
+/* ── Movimentações: selos de ações v2 ── */
+.badge-bypass { background: var(--danger); color: #fff; }
+
+/* ── Acessibilidade / desempenho: sem animações contínuas para quem pede menos movimento ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
