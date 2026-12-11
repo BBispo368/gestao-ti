@@ -13,7 +13,7 @@ import {
   collection, doc, getDocs, addDoc, setDoc, runTransaction, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/11.7.1/firebase-firestore.js';
 import { aguardarAutorizacao, escapar } from './comum.js';
-import { mapearColunas, validarAparelhos, validarResponsaveis, MODELO_CSV } from './importacao.js';
+import { mapearColunas, validarAparelhos, validarResponsaveis, validarLinhas, MODELO_CSV } from './importacao.js';
 import { mascararDocumento } from './documentos.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,10 +25,12 @@ const MAXIMO_LINHAS = 1000;
 const STATUS_ROTULO = { em_uso: 'Em uso', estoque: 'Estoque', manutencao: 'Manutenção', baixado: 'Baixado' };
 const DICA_COLUNAS = {
   aparelhos: 'Colunas: IMEI 1 (obrigatório), IMEI 2, Número de série, Modelo, Número do modelo, Patrimônio, Linha, Status, Observações. Modelo em branco é buscado pela tabela TAC.',
-  responsaveis: 'Colunas: Nome, Tipo (CLT ou PJ), CPF/CNPJ, Setor, Ativo (sim/não). Sem a coluna Tipo, ele é deduzido pelo documento.'
+  responsaveis: 'Colunas: Nome, Tipo (CLT ou PJ), CPF/CNPJ, Setor, Ativo (sim/não). Sem a coluna Tipo, ele é deduzido pelo documento.',
+  linhas: 'Colunas: Número (obrigatório; sem DDD, usa 37), Usuário, Gmail, Slack, Certtus, Touch (marcado/sim/x), Situação (ativa, sem uso, cancelada), Observações.'
 };
+const TIPOS = ['aparelhos', 'responsaveis', 'linhas'];
 
-let tipo = new URLSearchParams(location.search).get('tipo') === 'responsaveis' ? 'responsaveis' : 'aparelhos';
+let tipo = TIPOS.includes(new URLSearchParams(location.search).get('tipo')) ? new URLSearchParams(location.search).get('tipo') : 'aparelhos';
 let linhasLidas = [];      // linhas cruas da planilha
 let mapaColunas = {};
 let resultado = [];        // [{linha, dados, erros, avisos}]
@@ -113,6 +115,10 @@ function mostrarErroArquivo(erro) {
 // ── 2 e 3. Colunas, validação e prévia ───────────────────────
 /** Lê o que já existe no banco, para apontar duplicados antes de gravar. */
 async function carregarExistentes() {
+  if (tipo === 'linhas') {
+    const snap = await getDocs(collection(db, 'linhas'));
+    return { numeros: new Set(snap.docs.map((d) => d.id)) };
+  }
   if (tipo === 'responsaveis') {
     const snap = await getDocs(collection(db, 'responsaveis'));
     return { documentos: new Set(snap.docs.map((d) => d.data().documento).filter(Boolean)) };
@@ -131,16 +137,15 @@ async function analisar() {
   const cabecalhos = Object.keys(linhasLidas[0]);
   const { mapa, ignoradas } = mapearColunas(cabecalhos, tipo);
   mapaColunas = mapa;
-  const obrigatoria = tipo === 'responsaveis' ? ['nome', 'documento', 'setor'] : ['imei1'];
+  const obrigatoria = { responsaveis: ['nome', 'documento', 'setor'], linhas: ['numero'] }[tipo] || ['imei1'];
   const faltando = obrigatoria.filter((c) => !mapa[c]);
   if (faltando.length) {
     throw new Error(`Não achei a(s) coluna(s) obrigatória(s): ${faltando.join(', ')}. Cabeçalhos lidos: ${cabecalhos.join(' | ')}. Use a planilha modelo.`);
   }
 
   const existentes = await carregarExistentes();
-  resultado = tipo === 'responsaveis'
-    ? validarResponsaveis(linhasLidas, mapa, existentes)
-    : validarAparelhos(linhasLidas, mapa, existentes);
+  const validar = { responsaveis: validarResponsaveis, linhas: validarLinhas }[tipo] || validarAparelhos;
+  resultado = validar(linhasLidas, mapa, existentes);
 
   $('resumoColunas').innerHTML = `Colunas reconhecidas: <b>${Object.entries(mapa).map(([c, h]) => `${escapar(h)} → ${c}`).join(', ')}</b>` +
     (ignoradas.length ? `<br>Ignoradas: ${ignoradas.map(escapar).join(', ')}` : '');
@@ -159,9 +164,11 @@ function desenharPrevia() {
     <div class="aviso"><strong>${comAviso}</strong><span>com aviso</span></div>
     <div class="erro"><strong>${comErro}</strong><span>com erro (ignoradas)</span></div>`;
 
-  const colunas = tipo === 'responsaveis'
-    ? ['Nome', 'Tipo', 'Documento', 'Setor', 'Ativo']
-    : ['IMEI 1', 'IMEI 2', 'Modelo', 'Nº modelo', 'Patrimônio', 'Linha', 'Status'];
+  const colunas = {
+    responsaveis: ['Nome', 'Tipo', 'Documento', 'Setor', 'Ativo'],
+    linhas: ['Número', 'Usuário', 'Gmail', 'Apps', 'Situação']
+  }[tipo] || ['IMEI 1', 'IMEI 2', 'Modelo', 'Nº modelo', 'Patrimônio', 'Linha', 'Status'];
+  const SITUACAO_ROTULO = { ativa: 'Ativa', sem_uso: 'Sem uso', cancelada: 'Cancelada' };
   $('cabecalhoPrevia').innerHTML = `<tr><th>Linha</th><th>Situação</th>${colunas.map((c) => `<th>${c}</th>`).join('')}</tr>`;
 
   const soProblemas = $('soProblemas').checked;
@@ -172,7 +179,9 @@ function desenharPrevia() {
       const celulas = tipo === 'responsaveis'
         // LGPD: até na prévia o documento aparece mascarado.
         ? [d.nome, d.tipoVinculo, d.documento ? mascararDocumento(d.tipoVinculo, d.documento) : '—', d.setor, d.ativo ? 'Sim' : 'Não']
-        : [d.imei1 || '—', d.imei2, d.modelo, d.numeroModelo, d.patrimonio, d.linha, STATUS_ROTULO[d.status]];
+        : tipo === 'linhas'
+          ? [d.numero || '—', d.usuarioAnotado || '—', d.email, ['slack', 'certtus', 'touch'].filter((a) => d[a]).join(', '), SITUACAO_ROTULO[d.situacao]]
+          : [d.imei1 || '—', d.imei2, d.modelo, d.numeroModelo, d.patrimonio, d.linha, STATUS_ROTULO[d.status]];
       const classe = r.erros.length ? 'linha-erro' : r.avisos.length ? 'linha-aviso' : 'linha-ok';
       const mensagens = [...r.erros.map((m) => `<li class="erro">${escapar(m)}</li>`), ...r.avisos.map((m) => `<li class="aviso">${escapar(m)}</li>`)];
       return `<tr class="${classe}">
@@ -191,7 +200,8 @@ $('soProblemas').addEventListener('change', desenharPrevia);
 $('btnImportar').addEventListener('click', async () => {
   const validas = resultado.filter((r) => !r.erros.length);
   if (!validas.length) return;
-  if (!confirm(`Gravar ${validas.length} ${tipo === 'responsaveis' ? 'responsável(is)' : 'aparelho(s)'}? As linhas com erro serão ignoradas.`)) return;
+  const nomeTipo = { responsaveis: 'responsável(is)', linhas: 'linha(s)' }[tipo] || 'aparelho(s)';
+  if (!confirm(`Gravar ${validas.length} ${nomeTipo}? As linhas com erro serão ignoradas.`)) return;
 
   const botao = $('btnImportar');
   botao.disabled = true;
@@ -206,6 +216,13 @@ $('btnImportar').addEventListener('click', async () => {
     try {
       if (tipo === 'responsaveis') {
         await addDoc(collection(db, 'responsaveis'), { ...r.dados, ...carimbo() });
+      } else if (tipo === 'linhas') {
+        // ID = número com DDD (11 dígitos). Transação: nunca sobrescreve uma linha existente.
+        const ref = doc(db, 'linhas', r.id);
+        await runTransaction(db, async (tx) => {
+          if ((await tx.get(ref)).exists()) throw new Error('Linha já cadastrada (gravada por outra pessoa agora há pouco).');
+          tx.set(ref, { ...r.dados, ...carimbo() });
+        });
       } else {
         // Transação por aparelho: se alguém cadastrou o mesmo IMEI enquanto você
         // conferia a prévia, a linha falha em vez de sobrescrever o aparelho existente.

@@ -307,3 +307,18 @@
 .tabela-previa .msgs { margin: 4px 0 0; padding-left: 16px; font-weight: 400; min-width: 220px; }
 .tabela-previa .msgs .erro { color: var(--danger); }
 .tabela-previa .msgs .aviso { color: var(--warning); }
+
+/* ── Linhas telefônicas ──────────────────────────────────── */
+/* Escolha de tipo com 3 opções (Aparelhos / Responsáveis / Linhas) se ajusta sozinha */
+.escolha-tipo { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+/* Contadores clicáveis: mesmo visual do resumo da importação */
+.resumo-importacao > button {
+  background: var(--bg-tertiary); border-radius: var(--radius-sm); padding: 10px 12px;
+  border: 0; border-left: 4px solid var(--border-strong); text-align: left; color: inherit; cursor: pointer;
+}
+.resumo-importacao > button.ok { border-left-color: var(--success); }
+.resumo-importacao > button.aviso { border-left-color: var(--warning); }
+.resumo-importacao > button.erro { border-left-color: var(--danger); }
+.cartao-pendencia { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--warning); }
+.pendente { color: var(--warning); font-weight: 700; }
+.apps-linha { display: flex; gap: 18px; flex-wrap: wrap; }

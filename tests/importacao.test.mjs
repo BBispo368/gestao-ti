@@ -57,3 +57,33 @@ assert.ok(resp[3].erros.some((e) => e.includes('repetido')));
 assert.ok(resp[4].erros.some((e) => e.includes('CPF')) && resp[4].erros.some((e) => e.includes('Setor')));
 
 console.log('✔ Todos os testes de importacao.js passaram.');
+
+// ── Linhas (planilha de controle da Vivo) ──
+const { validarLinhas } = await import('../js/celulares/importacao.js');
+const mL = mapearColunas(['USUARIO CADASTRADO', 'GMAIL', 'NUMERO', 'SLACK', 'CERTTUS', 'TOUCH', 'CONTAGEM SLACK'], 'linhas');
+assert.equal(mL.mapa.numero, 'NUMERO');
+assert.equal(mL.mapa.usuarioAnotado, 'USUARIO CADASTRADO');
+assert.equal(mL.mapa.email, 'GMAIL');
+assert.deepEqual(mL.ignoradas, ['CONTAGEM SLACK']);
+const rL = validarLinhas([
+  { 'USUARIO CADASTRADO': '?', 'GMAIL': '', 'NUMERO': '99875-0576', 'SLACK': false, 'CERTTUS': false, 'TOUCH': false },
+  { 'USUARIO CADASTRADO': 'ADEMILTON', 'GMAIL': 'Fulano@Gmail.com', 'NUMERO': '99813-8428', 'SLACK': true, 'CERTTUS': true, 'TOUCH': 'x' },
+  { 'USUARIO CADASTRADO': 'Dup', 'NUMERO': '(37) 99813-8428' },
+  { 'USUARIO CADASTRADO': 'Já existe', 'NUMERO': '37999998888' },
+  { 'USUARIO CADASTRADO': 'Fixo', 'NUMERO': '3522-4050' }
+], mL.mapa, { numeros: new Set(['37999998888']) });
+assert.equal(rL[0].erros.length, 0, rL[0].erros.join());
+assert.equal(rL[0].id, '37998750576');
+assert.equal(rL[0].dados.numero, '(37) 99875-0576');
+assert.equal(rL[0].dados.usuarioAnotado, '');
+assert.equal(rL[1].dados.email, 'fulano@gmail.com');
+assert.deepEqual([rL[1].dados.slack, rL[1].dados.certtus, rL[1].dados.touch], [true, true, true]);
+assert.ok(rL[2].erros.some((e) => e.includes('repetido')));
+assert.ok(rL[3].erros.some((e) => e.includes('já cadastrada')));
+assert.ok(rL[4].erros.length);
+console.log('✔ Testes de linhas passaram.');
+const rN = validarLinhas([{ 'NUMERO': '99812-5649', 'GMAIL': 'telefone e chip' }], mL.mapa, { numeros: new Set() });
+assert.equal(rN[0].erros.length, 0, rN[0].erros.join());
+assert.equal(rN[0].dados.email, '');
+assert.equal(rN[0].dados.observacoes, 'telefone e chip');
+console.log('✔ Anotação na coluna de e-mail vai para Observações.');

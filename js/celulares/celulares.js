@@ -50,9 +50,41 @@ const $ = (id) => document.getElementById(id);
 aguardarAutorizacao(() => {
   iniciarListaEmTempoReal();
   carregarResponsaveis();
+  carregarLinhas();
   // Atalho do app instalado: celulares.html?novo=1 já abre o cadastro.
   if (new URLSearchParams(location.search).has('novo')) abrirFormulario();
 }, ['#btnNovoCelular', '#fabNovo', '.filtros-celular', '.kpi-compacto', '#listaCelulares']);
+
+// ── Cadastro de Linhas: sugestões no campo "Linha" ──────────
+let linhasCadastradas = new Map();   // "37998750576" → { numero, usuarioAnotado, situacao }
+function carregarLinhas() {
+  onSnapshot(collection(db, 'linhas'), (snap) => {
+    linhasCadastradas = new Map(snap.docs.map((d) => [d.id, d.data()]));
+    // Só linhas não canceladas aparecem como sugestão; o rótulo mostra quem está anotado nela.
+    $('listaLinhas').innerHTML = [...linhasCadastradas.values()]
+      .filter((l) => l.situacao !== 'cancelada')
+      .map((l) => `<option value="${escapar(l.numero)}">${escapar(l.usuarioAnotado || 'sem usuário anotado')}</option>`).join('');
+  }, (erro) => console.warn('Linhas indisponíveis:', erro.code));
+}
+
+/** Dica abaixo do campo Linha: de quem é o número e se outro aparelho já usa. */
+function mostrarDicaLinha() {
+  const num = somenteDigitos($('fLinha').value);
+  const dica = $('dicaLinha');
+  if (num.length !== 11) { dica.textContent = ''; dica.className = 'dica-campo'; return; }
+  const outro = celulares.find((c) => c.id !== editandoId && c.status !== 'baixado' && somenteDigitos(c.linha) === num);
+  const anotada = linhasCadastradas.get(num);
+  if (outro) {
+    dica.textContent = `Atenção: esta linha já está no aparelho ${outro.modelo} (patrimônio ${outro.patrimonio || '—'}).`;
+    dica.className = 'dica-campo erro';
+  } else if (anotada) {
+    dica.textContent = `Linha do cadastro${anotada.usuarioAnotado ? `, anotada para ${anotada.usuarioAnotado}` : ''}.`;
+    dica.className = 'dica-campo ok';
+  } else {
+    dica.textContent = 'Esta linha não está no cadastro de Linhas (será salva mesmo assim).';
+    dica.className = 'dica-campo';
+  }
+}
 
 /** Mantém a lista de responsáveis ativos em memória (para o formulário de vínculo). */
 function carregarResponsaveis() {
@@ -173,6 +205,7 @@ function abrirFormulario(dados = null) {
   $('formTitulo').textContent = dados ? 'Editar aparelho' : 'Novo aparelho';
   $('errosForm').hidden = true;
   $('dicaTac').hidden = true;
+  $('dicaLinha').textContent = '';
   ['dicaImei1', 'dicaImei2'].forEach((id) => { $(id).textContent = ''; $(id).className = 'dica-campo'; });
 
   // O IMEI 1 é o "nome" do documento no banco, então não pode ser trocado na edição.
@@ -189,6 +222,7 @@ function abrirFormulario(dados = null) {
     $('fNumeroModelo').value = dados.numeroModelo || '';
     $('fPatrimonio').value = dados.patrimonio || '';
     $('fLinha').value = dados.linha || '';
+    mostrarDicaLinha();
     $('fStatus').value = dados.status || 'estoque';
     $('fObs').value = dados.observacoes || '';
     tacAtual = { tac: dados.tac || extrairTAC(dados.imei1), dados: null };
@@ -231,7 +265,7 @@ $('fImei1').addEventListener('input', () => {
 $('fImei2').addEventListener('input', () => mostrarDicaImei('fImei2', 'dicaImei2'));
 
 // Máscara da linha: (37) 99999-8888
-$('fLinha').addEventListener('input', (e) => { e.target.value = formatarLinha(e.target.value); });
+$('fLinha').addEventListener('input', (e) => { e.target.value = formatarLinha(e.target.value); mostrarDicaLinha(); });
 
 // Se o usuário mexer no modelo, ele deixa de ser "automático".
 ['fModelo', 'fNumeroModelo'].forEach((id) => $(id).addEventListener('input', () => { modeloVeioDoTac = false; }));

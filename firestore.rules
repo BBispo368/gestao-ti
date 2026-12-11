@@ -782,6 +782,24 @@ service cloud.firestore {
       allow create, update: if responsavelValido(request.resource.data) && autorizadoCelulares();
     }
 
+    // Linhas telefônicas: linhas/{11 dígitos com DDD}. Tem nome e e-mail → acesso restrito.
+    function linhaValida(d) {
+      return d.numero is string && d.numero.size() <= 20 &&
+        d.usuarioAnotado is string && d.usuarioAnotado.size() <= 120 &&
+        d.email is string && d.email.size() <= 254 &&
+        d.slack is bool && d.certtus is bool && d.touch is bool &&
+        d.situacao in ['ativa', 'sem_uso', 'cancelada'] &&
+        d.observacoes is string && d.observacoes.size() <= 500;
+    }
+
+    match /linhas/{numero} {
+      allow read, delete: if autorizadoCelulares();
+      // O ID precisa ser o número com DDD (11 dígitos, celular começa com 9 depois do DDD)
+      allow create, update: if numero.matches('^[0-9]{2}9[0-9]{8}$') &&
+        linhaValida(request.resource.data) &&
+        autorizadoCelulares();
+    }
+
     // Vínculos = histórico de posse (quem teve o aparelho, de quando até quando).
     match /vinculos/{vincId} {
       allow read: if autorizadoCelulares();

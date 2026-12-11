@@ -148,3 +148,18 @@ describe('Vínculos — com aparelho em uso', () => {
     assertFails(updateDoc(doc(painel('breno'), 'vinculos', 'v1'), { responsavelNome: 'Outra Pessoa' })));
   it('bloqueia apagar histórico', () => assertFails(deleteDoc(doc(painel('breno'), 'vinculos', 'v1'))));
 });
+
+describe('Linhas', () => {
+  const linha = (extra = {}) => Object.assign({
+    numero: '(37) 99875-0576', usuarioAnotado: 'LEANDRO', email: 'leandro@gmail.com',
+    slack: true, certtus: false, touch: false, situacao: 'ativa', observacoes: '',
+  }, extra);
+  it('autorizado cria linha com ID = 11 dígitos', () =>
+    assertSucceeds(setDoc(doc(painel('breno'), 'linhas', '37998750576'), linha())));
+  it('bloqueia ID sem DDD', () => assertFails(setDoc(doc(painel('breno'), 'linhas', '998750576'), linha())));
+  it('bloqueia situação inventada', () =>
+    assertFails(setDoc(doc(painel('breno'), 'linhas', '37998750576'), linha({ situacao: 'perdida' }))));
+  it('bloqueia app que não é verdadeiro/falso', () =>
+    assertFails(setDoc(doc(painel('breno'), 'linhas', '37998750576'), linha({ slack: 'sim' }))));
+  it('não autorizado não lê', () => assertFails(getDoc(doc(painel('outro'), 'linhas', '37998750576'))));
+});

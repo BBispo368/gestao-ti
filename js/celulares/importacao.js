@@ -42,12 +42,23 @@ const COLUNAS_RESPONSAVEL = {
   ativo: ['ativo', 'situacao', 'status']
 };
 
+const COLUNAS_LINHA = {
+  numero: ['numero', 'linha', 'telefone', 'celular', 'numerolinha', 'numerodalinha', 'fone'],
+  usuarioAnotado: ['usuariocadastrado', 'usuario', 'nome', 'responsavel', 'quemusa'],
+  email: ['gmail', 'email', 'emailgoogle', 'contagoogle'],
+  slack: ['slack'],
+  certtus: ['certtus'],
+  touch: ['touch'],
+  situacao: ['situacao', 'status'],
+  observacoes: ['observacoes', 'observacao', 'obs']
+};
+
 /**
  * Descobre qual coluna da planilha corresponde a cada campo.
  * Devolve { mapa: {campo: 'Cabeçalho original'}, ignoradas: [cabeçalhos sem uso] }.
  */
 export function mapearColunas(cabecalhos, tipo) {
-  const tabela = tipo === 'responsaveis' ? COLUNAS_RESPONSAVEL : COLUNAS_APARELHO;
+  const tabela = { responsaveis: COLUNAS_RESPONSAVEL, linhas: COLUNAS_LINHA }[tipo] || COLUNAS_APARELHO;
   const mapa = {};
   const usadas = new Set();
   for (const [campo, apelidos] of Object.entries(tabela)) {
@@ -226,10 +237,93 @@ export function validarResponsaveis(linhas, mapa, existentes, primeiraLinha = 2)
   });
 }
 
+// ============================================================
+//  LINHAS TELEFÔNICAS
+// ============================================================
+/** Marcação sim/não vinda da planilha: caixa marcada (true), "sim", "x", "1"... */
+export function marcado(valor) {
+  if (typeof valor === 'boolean') return valor;
+  return ['sim', 's', 'x', '1', 'true', 'verdadeiro', 'ok', 'yes'].includes(normalizarCabecalho(textoCelula(valor)));
+}
+
+const SITUACAO_TEXTO = {
+  '': 'ativa', ativa: 'ativa', ativo: 'ativa', emuso: 'ativa',
+  semuso: 'sem_uso', livre: 'sem_uso', disponivel: 'sem_uso', estoque: 'sem_uso', reserva: 'sem_uso',
+  cancelada: 'cancelada', cancelado: 'cancelada', desativada: 'cancelada', inativa: 'cancelada'
+};
+
+/**
+ * @param existentes { numeros: Set(11 dígitos) }
+ * @param ddd        DDD usado quando o número vem só com 8 ou 9 dígitos (padrão 37)
+ */
+export function validarLinhas(linhas, mapa, existentes, primeiraLinha = 2, ddd = '37') {
+  const vistos = new Map();
+  const celula = (l, campo) => (mapa[campo] === undefined ? '' : textoCelula(l[mapa[campo]]));
+
+  return linhas.map((l, i) => {
+    const numero = primeiraLinha + i;
+    const erros = [];
+    const avisos = [];
+
+    // Número: a planilha costuma vir sem DDD ("99875-0576"). Completa com o DDD da empresa.
+    let digitos = celula(l, 'numero').replace(/\D/g, '').replace(/^0+/, '');
+    if (digitos.length === 9) { digitos = ddd + digitos; avisos.push(`DDD ${ddd} acrescentado.`); }
+    if (digitos.length === 13 && digitos.startsWith('55')) digitos = digitos.slice(2);   // +55 na frente
+    const rl = validarLinha(digitos);
+    if (!digitos) erros.push('Número em branco.');
+    else if (!rl.valido) erros.push(`Número: ${rl.motivo}`);
+    const id = rl.valido && digitos ? digitos : '';
+    if (id) {
+      if (existentes.numeros.has(id)) erros.push('Linha já cadastrada no sistema.');
+      if (vistos.has(id)) erros.push(`Número repetido na planilha (linha ${vistos.get(id)}).`);
+      else vistos.set(id, numero);
+    }
+
+    // Usuário anotado: texto livre (pode ser só o primeiro nome). "?" = desconhecido.
+    let usuarioAnotado = celula(l, 'usuarioAnotado').replace(/\s+/g, ' ');
+    if (/^[?\-.]*$/.test(usuarioAnotado)) {
+      if (usuarioAnotado) avisos.push('Usuário anotado como "?": ficou em branco.');
+      usuarioAnotado = '';
+    }
+    if (usuarioAnotado.length > 120) erros.push('Usuário com mais de 120 caracteres.');
+
+    // Coluna de e-mail com anotação ("sem wpp", "telefone e chip"): sem "@" não é e-mail,
+    // então o texto vai para Observações em vez de recusar a linha inteira.
+    let email = celula(l, 'email');
+    let notaDoEmail = '';
+    if (email && !email.includes('@')) { notaDoEmail = email; email = ''; avisos.push(`"${notaDoEmail}" (coluna de e-mail) foi para Observações.`); }
+    email = email.toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) erros.push(`E-mail "${email}" inválido.`);
+    if (email.length > 254) erros.push('E-mail longo demais.');
+
+    const situacaoTexto = celula(l, 'situacao');
+    const situacao = SITUACAO_TEXTO[normalizarCabecalho(situacaoTexto)];
+    if (!situacao) erros.push(`Situação "${situacaoTexto}" não reconhecida (use: ativa, sem uso ou cancelada).`);
+
+    const observacoes = [celula(l, 'observacoes'), notaDoEmail].filter(Boolean).join(' · ');
+    if (observacoes.length > 500) erros.push('Observações com mais de 500 caracteres.');
+
+    return {
+      linha: numero, erros, avisos, id,
+      dados: {
+        numero: id ? formatarLinha(id) : '',
+        usuarioAnotado, email,
+        slack: marcado(mapa.slack === undefined ? '' : l[mapa.slack]),
+        certtus: marcado(mapa.certtus === undefined ? '' : l[mapa.certtus]),
+        touch: marcado(mapa.touch === undefined ? '' : l[mapa.touch]),
+        situacao: situacao || 'ativa',
+        observacoes
+      }
+    };
+  });
+}
+
 // ── Modelos de planilha para baixar (CSV com ";" — o Excel em português abre direto) ──
 export const MODELO_CSV = {
   aparelhos: 'IMEI 1;IMEI 2;Número de série;Modelo;Número do modelo;Patrimônio;Linha;Status;Observações\n' +
     '490154203237518;;ZF1ABC123;MOTO G35 5G;XT2433-2;0947;(37) 99999-8888;estoque;\n',
   responsaveis: 'Nome;Tipo;CPF/CNPJ;Setor;Ativo\n' +
-    'NOME DO FUNCIONÁRIO;CLT;000.000.000-00;COMERCIAL;sim\n'
+    'NOME DO FUNCIONÁRIO;CLT;000.000.000-00;COMERCIAL;sim\n',
+  linhas: 'Número;Usuário;Gmail;Slack;Certtus;Touch;Situação;Observações\n' +
+    '(37) 99999-8888;NOME;nome@gmail.com;sim;não;não;ativa;\n'
 };
